@@ -103,7 +103,8 @@
     # Run only with --tags docker_mirror_cleanup, once the customization (custom
     # tasks included) is done: the lab is handed over without the cache settings.
     # registry-mirrors and insecure-registries are reloadable (SIGHUP), so the
-    # containers started by the custom tasks keep running.
+    # containers started by the custom tasks keep running. A reload only applies
+    # the keys present in daemon.json: they are kept, emptied, never removed.
     - name: Remove the Docker registry mirror before handing the lab over
       tags: [never, docker_mirror_cleanup]
       when:
@@ -121,8 +122,7 @@
             docker_daemon_cleaned: >-
               {{ (docker_daemon_current
                   | combine({'registry-mirrors': docker_daemon_current['registry-mirrors'] | default([]) | difference(docker_registry_mirrors),
-                             'insecure-registries': docker_daemon_current['insecure-registries'] | default([]) | difference(docker_insecure_registries | default([]))}))
-                 | dict2items | rejectattr('value', 'equalto', []) | items2dict }}
+                             'insecure-registries': docker_daemon_current['insecure-registries'] | default([]) | difference(docker_insecure_registries | default([]))})) }}
           vars:
             docker_daemon_current: "{{ (docker_daemon_json.content | b64decode | from_json) if docker_daemon_json.content is defined else {} }}"
 
@@ -133,35 +133,31 @@
             owner: root
             group: root
             mode: '0644'
-          register: docker_daemon_rewritten
-          when: docker_daemon_cleaned | length > 0
 
-        - name: Remove the now empty Docker daemon configuration
-          ansible.builtin.file:
-            path: /etc/docker/daemon.json
-            state: absent
-          register: docker_daemon_removed
-          when: docker_daemon_cleaned | length == 0
-
+        # Always: dockerd may still hold the mirrors even if the file is already clean
+        # (e.g. a resumed deployment).
         - name: Reload Docker without stopping the lab containers
           ansible.builtin.systemd:
             name: docker
             state: reloaded
-          when: docker_daemon_rewritten is changed or docker_daemon_removed is changed
 
         - name: Read the registry mirrors used by Docker
           ansible.builtin.command:
             argv: [docker, info, --format, "{% raw %}{{json .RegistryConfig.Mirrors}}{% endraw %}"]
           register: docker_active_mirrors
           changed_when: false
-          retries: 5
+          failed_when: false
+          # The reload is asynchronous (SIGHUP): wait for dockerd to drop the cache.
+          retries: 10
           delay: 2
-          until: docker_active_mirrors.rc == 0
+          until: >-
+            docker_active_mirrors.rc == 0 and
+            (docker_active_mirrors.stdout | from_json | default([], true)) | map('regex_replace', '/+$', '') | intersect(docker_registry_mirrors) | length == 0
 
         - name: Check that Docker no longer uses the cache
           ansible.builtin.assert:
-            that: (docker_active_mirrors.stdout | from_json | default([], true)) | map('regex_replace', '/+$', '') | intersect(docker_registry_mirrors) | length == 0
-            fail_msg: "Docker still uses the registry cache: {{ docker_active_mirrors.stdout }}"
+            that: docker_active_mirrors.rc == 0 and (docker_active_mirrors.stdout | from_json | default([], true)) | map('regex_replace', '/+$', '') | intersect(docker_registry_mirrors) | length == 0
+            fail_msg: "Docker still uses the registry cache: {{ docker_active_mirrors.stdout | default('') }} {{ docker_active_mirrors.stderr | default('') }}"
 
     - name: Add user to docker group
       ansible.builtin.user:
@@ -213,6 +209,14 @@
         - second_disk_configure | default(true) | bool
         - second_disk_device.stdout | default('') != ''
 
+    - name: Reboot Linux at end of customization
+      ansible.builtin.reboot:
+        reboot_timeout: 1800
+        connect_timeout: 10
+        post_reboot_delay: 15
+
+    # After the reboot: Ubuntu empties /tmp at boot, and the custom Ansible tasks
+    # (run next) may use these files, e.g. a Dockerfile copied to /tmp/myapp.
     - name: Create uploaded file destination directory
       ansible.builtin.file:
         path: "{{ item.directory }}"
@@ -229,9 +233,3 @@
       loop: "{{ file_uploads | default([]) }}"
       loop_control:
         label: "{{ item.destination }}"
-
-    - name: Reboot Linux at end of customization
-      ansible.builtin.reboot:
-        reboot_timeout: 1800
-        connect_timeout: 10
-        post_reboot_delay: 15
