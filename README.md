@@ -209,38 +209,64 @@ Important points:
 `start` and `stop` do not run Terraform apply; they resolve each VM's current Proxmox node and call the Proxmox API directly on the deployed VMIDs. For HA-managed VMs, the worker requests the matching Proxmox HA state (`started` or `stopped`) instead of fighting the HA manager.
 
 ## Ubuntu Template Preparation
-To prepare an Ubuntu VM before converting it to a Proxmox template:
+This procedure creates an Ubuntu Server **24.04 LTS** or **26.04 LTS** template. Both versions follow the same steps; step 6 applies to 26.04 only, because 26.04 builds its initramfs with Dracut while 24.04 uses initramfs-tools.
 
-1. Update the system, then install Cloud-Init, the QEMU guest agent, and OpenSSH server:
+LabFactory clones the template, copies its Cloud-Init drive and supplies the user (`ciuser`, the blueprint's Linux username, `ubuntu` by default), the password (`cipassword`) and the network configuration (`ipconfig0`) through Proxmox Cloud-Init. Linux customization then runs over SSH.
+
+A template that is not up to date makes every clone run `unattended-upgrades` on its first boot. It holds the dpkg lock, delays package installation (Docker CE) and slows the reboots of the customization: one slow VM delays the whole lab, because custom tasks start only once every VM has finished its preparation. Refresh the template regularly (see [Refreshing an existing template](#refreshing-an-existing-template)).
+
+1. Create the VM in Proxmox from the `ubuntu-24.04.x-live-server-amd64.iso` or `ubuntu-26.04.x-live-server-amd64.iso` image:
+
+| Tab | Setting |
+|---|---|
+| General | Free VMID (for example `9024` or `9026`), name such as `ubuntu-2404-template` |
+| OS | Ubuntu ISO, type Linux 6.x - 2.6 Kernel |
+| System | Machine `q35`, BIOS SeaBIOS (default), SCSI controller **VirtIO SCSI single**, **Qemu Agent** checked |
+| Disks | `scsi0`, 20–32 GB, *Discard* checked (*SSD emulation* on SSD storage) |
+| CPU | 2 cores, type `host` (or `x86-64-v2-AES` if the nodes have different CPUs) |
+| Memory | 2048–4096 MB |
+| Network | VirtIO, bridge of the lab network |
+
+Then add **Hardware > Add > CloudInit Drive** (`ide2` or `scsi1`, on the same storage as the disk). LabFactory detects this drive in the template and recreates it on each clone.
+
+2. Install Ubuntu Server:
+- choose the standard **Ubuntu Server** installation (not minimized);
+- keep DHCP for the network;
+- storage: *Use an entire disk*, **uncheck “Set up this disk as an LVM group”** so Cloud-Init can grow the partition when a VM model uses a larger disk; do not enable disk encryption (26.04: no networking in the initramfs, see step 6);
+- create a temporary user such as `template` (lab accounts are created by Cloud-Init);
+- **check “Install OpenSSH server”**;
+- select no additional snaps.
+
+At the end, remove the ISO (**Hardware > CD/DVD Drive > Do not use any media**) and reboot.
+
+3. Update the system and install Cloud-Init, the QEMU guest agent, and OpenSSH server:
 
 ```bash
 sudo apt update
 sudo apt full-upgrade -y
 sudo apt install -y cloud-init qemu-guest-agent openssh-server
+sudo systemctl enable qemu-guest-agent ssh
+sudo reboot
 ```
 
-A template that is not up to date makes every clone run `unattended-upgrades` on its first boot. It holds the dpkg lock, delays package installation (Docker CE) and slows the reboots of the customization: one slow VM delays the whole lab, because custom tasks start only once every VM has finished its preparation. Refresh the template regularly (see [Refreshing an existing template](#refreshing-an-existing-template)).
+After the reboot, the VM's IP address must appear in the Proxmox **Summary** (guest agent running).
 
-2. Enable the guest agent and SSH:
+4. Configure Cloud-Init for Proxmox and make sure the NoCloud datasource is allowed:
 
 ```bash
-sudo systemctl enable qemu-guest-agent
-sudo systemctl enable ssh
+echo 'datasource_list: [ NoCloud, ConfigDrive ]' | sudo tee /etc/cloud/cloud.cfg.d/99-pve.cfg
 ```
 
-3. Configure Cloud-Init for Proxmox and make sure the NoCloud datasource is allowed:
+5. Remove the network and Cloud-Init configuration left by the installer. Otherwise it takes precedence over the configuration supplied by Proxmox:
 
 ```bash
-sudo nano /etc/cloud/cloud.cfg.d/99-pve.cfg
+sudo rm -f /etc/cloud/cloud.cfg.d/90-installer-network.cfg \
+           /etc/cloud/cloud.cfg.d/99-installer.cfg \
+           /etc/cloud/cloud.cfg.d/subiquity-disable-cloudinit-networking.cfg
+sudo rm -f /etc/netplan/50-cloud-init.yaml /etc/netplan/00-installer-config.yaml
 ```
 
-Use:
-
-```yaml
-datasource_list: [ NoCloud, ConfigDrive ]
-```
-
-4. On Ubuntu Server 26.04 templates using Dracut, check for early DHCP configuration before final cleanup.
+6. **Ubuntu 26.04 only:** disable Dracut's early DHCP configuration. Skip this step on 24.04.
 
 An observed failure occurs when `/run/systemd/network/zzzz-dracut-default.network` activates DHCP on `ens18` before Cloud-Init can rename it to `eth0`. Cloud-Init reports `Error renaming ... from ens18 to eth0` with `[busy]`, while the generated Netplan configuration contains the correct static IP. Running `sudo netplan apply` manually then applies the expected IP, but does not fix the template for future clones.
 
@@ -259,10 +285,10 @@ echo "Dracut exit code: $?"
 Proceed only if the build succeeds (exit code `0`, without build errors). Verify the resulting image:
 
 ```bash
-sudo lsinitrd -m "/boot/initrd.img-$(uname -r)"
+sudo lsinitrd -m "/boot/initrd.img-$(uname -r)" | grep dyn-netconf || echo "OK: dyn-netconf absent"
 ```
 
-`dyn-netconf` must be absent from the module list. Reboot into that kernel and check the network **without running `netplan apply`**:
+Reboot into that kernel and check the network **without running `netplan apply`**:
 
 ```bash
 sudo reboot
@@ -274,13 +300,21 @@ cloud-init status --long
 sudo journalctl -b -u systemd-networkd --no-pager
 ```
 
-The configured address and route should be applied automatically, without early DHCP activation through `zzzz-dracut-default.network` or the interface-renaming error. Keep the Dracut configuration file in the template so future initramfs builds also exclude the module.
+The address and route should be applied automatically, without early DHCP activation through `zzzz-dracut-default.network` or the interface-renaming error. Keep the Dracut configuration file in the template: initramfs images built later by apt for new kernels also exclude the module.
 
 **Old kernel remnants:** avoid `dracut --regenerate-all --force` for this procedure. It can attempt to build an image for a removed kernel whose directory remains under `/usr/lib/modules`, producing missing-module errors unrelated to `dyn-netconf`. In the observed case, `7.0.0-14-generic` was removed while `7.0.0-38-generic` and its modules were installed. Check `uname -r` and the installed kernel packages, and target the valid kernel explicitly as above; do not reboot after a failed build without checking the image for the kernel you intend to boot.
 
 References: [Ubuntu 26.04 Dracut/Netplan conflict and dyn-netconf workaround](https://discourse.ubuntu.com/t/server-installation-creates-conflicting-dracut-and-netplan-networking-configuration/87238), [Dracut image generation](https://dracut-ng.github.io/dracut/man/dracut.8.html).
 
-5. Optionally stop the apt timers from catching up immediately on the first boot of each clone. Their `Persistent=true` setting otherwise starts `apt-daily` and `apt-daily-upgrade` right after boot, because the template's last run is in the past:
+**Docker CE on 26.04:** the Docker CE customization configures the `download.docker.com` repository with the Ubuntu codename (`resolute` for 26.04). Before deploying Docker labs on 26.04, check that Docker publishes packages for it:
+
+```bash
+curl -s https://download.docker.com/linux/ubuntu/dists/ | grep -o 'resolute' | head -1
+```
+
+If nothing is returned, use 24.04 for Docker labs.
+
+7. Optionally stop the apt timers from catching up immediately on the first boot of each clone. Their `Persistent=true` setting otherwise starts `apt-daily` and `apt-daily-upgrade` right after boot, because the template's last run is in the past:
 
 ```bash
 for timer in apt-daily apt-daily-upgrade; do
@@ -293,37 +327,32 @@ sudo systemctl daemon-reload
 
 Security updates still run at the next scheduled time of the timers.
 
-6. After completing the preparation and reboot checks, clean the apt cache and the Cloud-Init state before turning the VM into a template:
+8. Check that no `apt` or `dpkg` process is still running (`pgrep -a 'apt|dpkg'` returns nothing), then clean the packages, the Cloud-Init state, the machine identifiers (to avoid duplicate identities and network conflicts on clones) and the SSH host keys (regenerated on first boot), and power off:
 
 ```bash
+sudo apt autoremove --purge -y
 sudo apt clean
 sudo cloud-init clean --logs --seed
-```
-
-7. Remove machine identifiers to avoid duplicate identities and network conflicts on clones:
-
-```bash
 sudo truncate -s 0 /etc/machine-id
-sudo rm /var/lib/dbus/machine-id
-```
-
-8. Optionally remove existing SSH host keys so they are regenerated on first boot:
-
-```bash
+sudo rm -f /var/lib/dbus/machine-id
 sudo rm -f /etc/ssh/ssh_host_*
-```
-
-9. Power off the VM:
-
-```bash
+history -c
 sudo poweroff
 ```
 
-Once the VM is powered off, convert it into a Proxmox template.
+The temporary `template` user can be kept to troubleshoot a failed first validation, and removed at the next refresh (`sudo deluser --remove-home template`).
+
+9. Convert the VM into a Proxmox template (right-click > **Convert to template**). The Proxmox API token must have `VM.Audit` on the template VMID (for example `/vms/9024`) so the worker can read its name and disk layout. In LabFactory, create a VM model (OS `Ubuntu`, template VMID, clone mode) or update the template VMID of an existing model.
 
 LabFactory expects Linux guest customization over SSH. The template must therefore expose an SSH server and allow login for the configured `linux_default_username`.
 
-10. Validate the template with a **new clone** deployed by LabFactory, with a static IP configured in the blueprint. Before any manual `netplan apply`, verify that the clone receives its intended IP and gateway on its first boot, that Cloud-Init has no interface-renaming errors, and that SSH/customization succeeds. A reboot of the template alone does not validate first-boot behavior on a new clone. LabFactory intentionally requests DHCP when no static IP is configured for the VM.
+10. Validate the template with a **new clone** deployed by LabFactory: a small blueprint with one VM using a static IP and one without (DHCP), with Docker CE, an uploaded file and a simple Ansible task block. Before any manual `netplan apply`, verify that:
+- the static VM receives its intended IP and gateway on its first boot;
+- `cloud-init status --long` reports `done`, without interface-renaming errors;
+- the two VMs have different hostnames and `machine-id`;
+- SSH and the whole customization succeed quickly, without waiting for the dpkg lock.
+
+A reboot of the template alone does not validate first-boot behavior on a new clone. LabFactory intentionally requests DHCP when no static IP is configured for the VM.
 
 ### Refreshing an existing template
 
@@ -339,7 +368,7 @@ sudo apt autoremove --purge -y
 sudo reboot
 ```
 
-3. After the reboot, check that `unattended-upgrades` has finished (`systemctl status unattended-upgrades`, no `apt`/`dpkg` process left), then repeat steps 5 to 9 above (apt timers if not already done, cleanup, machine identifiers, SSH host keys, power off) and clear the shell history (`history -c`).
+3. After the reboot, check that `unattended-upgrades` has finished (`systemctl status unattended-upgrades`, no `apt`/`dpkg` process left). On 26.04, if a new kernel was installed, check that its initramfs still excludes `dyn-netconf` (`lsinitrd -m` command of step 6). Then repeat steps 7 and 8 above (apt timers if not already done, cleanup, power off).
 4. Convert the clone into a template.
 5. In LabFactory, update the **Proxmox template VMID** of the VM model, then validate it with a new deployment as in step 10.
 
@@ -428,7 +457,7 @@ Example Keycloak values:
 
 Optional Docker Hub cache (see [Docker Hub cache](#docker-hub-cache)):
 - `DOCKER_REGISTRY_MIRRORS` comma-separated registry mirror URLs given to the Docker CE customization, for example `http://10.16.0.204:30500,http://10.16.0.205:30500`. `http://` mirrors are also added to Docker's `insecure-registries`. Invalid entries, URLs containing credentials and duplicates are ignored. Empty: no mirror is configured on the lab VMs.
-- `REGISTRY_CACHE_STATS_URL` URL of the cache statistics service read by the dashboard, for example `http://registry-cache-stats:5002` in the cache's namespace or `http://registry-cache-stats.labfactory-dev:5002` from another namespace. Empty: the Maintenance section and the sidebar indicator are hidden.
+- `REGISTRY_CACHE_STATS_URL` URL of the cache statistics service read by the dashboard, for example `http://registry-cache-stats:5002` when the cache runs in the same namespace as the dashboard. Empty: the Maintenance section and the sidebar indicator are hidden.
 
 ## Redis Security
 Redis is used as the BullMQ backend and is expected to run behind the internal Docker network only.
@@ -572,9 +601,9 @@ Linux customization order: Linux preparation (hostname, timezone, disk, Docker C
 
 Labs that start many containers quickly reach Docker Hub's anonymous pull limit, which is counted per public IP address. LabFactory can configure a local pull-through cache as Docker's `registry-mirrors` on the lab VMs: each image is downloaded once from Docker Hub, then served by the cache to every lab.
 
-The cache is a `registry:3` (Distribution) server in proxy mode, deployed on the RKE2 cluster in the `labfactory-dev` namespace and shared by dev and prod. Its manifests are kept outside this repository and outside GitOps (`Cluster RKE2/v2/registry-cache`, applied with `kubectl apply -k`):
-- the registry is exposed through a NodePort (`30500`) on the worker nodes, reachable from the lab VMs;
-- images unused for 30 days are removed (`REGISTRY_PROXY_TTL=720h`), on a 100 GiB Longhorn volume;
+The cache is a `registry:3` (Distribution) server in proxy mode, deployed on the RKE2 cluster with one instance per environment: `labfactory-dev` (NodePort `30500`) and `labfactory` (NodePort `30501`). Its manifests are kept outside this repository and outside GitOps (`Cluster RKE2/v2/registry-cache`, a common base and one overlay per environment, applied with `kubectl apply -k overlays/<env>`):
+- the registry is exposed through a NodePort on the worker nodes, reachable from the lab VMs;
+- images unused for 30 days are removed (`REGISTRY_PROXY_TTL=720h`), on a 30 GiB Longhorn volume with a single replica (StorageClass `longhorn-cache`: the data can be downloaded again);
 - pulls are anonymous by default; Docker Hub credentials can be added to raise the limit (see `secrets.example.yaml`);
 - a `registry-cache-stats` sidecar (ClusterIP service, port `5002`) reads the registry's Prometheus metrics and storage read-only and exposes them to the dashboard.
 
