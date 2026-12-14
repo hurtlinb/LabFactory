@@ -1124,6 +1124,10 @@ input:focus, textarea:focus, select:focus {
 .uploaded-files-table td { overflow-wrap: anywhere; }
 .uploaded-files-table th:last-child, .uploaded-files-table td:last-child { text-align: right; white-space: nowrap; }
 .uploaded-files-table .file-note { display: block; margin-top: 4px; }
+.registry-cache-table td { overflow-wrap: anywhere; vertical-align: top; }
+.registry-cache-table th:last-child, .registry-cache-table td:last-child { text-align: right; white-space: nowrap; }
+.registry-cache-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.registry-cache-tag { padding: 1px 6px; border: 0.5px solid var(--line); border-radius: 999px; font-family: ui-monospace, monospace; font-size: 12px; }
 
 .queue-table { width: 100%; border-collapse: collapse; }
 

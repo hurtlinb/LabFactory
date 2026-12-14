@@ -100,6 +100,69 @@
         - install_docker | default(false) | bool
         - docker_daemon_config is changed
 
+    # Run only with --tags docker_mirror_cleanup, once the customization (custom
+    # tasks included) is done: the lab is handed over without the cache settings.
+    # registry-mirrors and insecure-registries are reloadable (SIGHUP), so the
+    # containers started by the custom tasks keep running.
+    - name: Remove the Docker registry mirror before handing the lab over
+      tags: [never, docker_mirror_cleanup]
+      when:
+        - install_docker | default(false) | bool
+        - docker_registry_mirrors | default([]) | length > 0
+      block:
+        - name: Read Docker daemon configuration
+          ansible.builtin.slurp:
+            src: /etc/docker/daemon.json
+          register: docker_daemon_json
+          failed_when: false
+
+        - name: Drop the cache entries from the Docker daemon configuration
+          ansible.builtin.set_fact:
+            docker_daemon_cleaned: >-
+              {{ (docker_daemon_current
+                  | combine({'registry-mirrors': docker_daemon_current['registry-mirrors'] | default([]) | difference(docker_registry_mirrors),
+                             'insecure-registries': docker_daemon_current['insecure-registries'] | default([]) | difference(docker_insecure_registries | default([]))}))
+                 | dict2items | rejectattr('value', 'equalto', []) | items2dict }}
+          vars:
+            docker_daemon_current: "{{ (docker_daemon_json.content | b64decode | from_json) if docker_daemon_json.content is defined else {} }}"
+
+        - name: Write the cleaned Docker daemon configuration
+          ansible.builtin.copy:
+            dest: /etc/docker/daemon.json
+            content: "{{ docker_daemon_cleaned | to_nice_json }}\n"
+            owner: root
+            group: root
+            mode: '0644'
+          register: docker_daemon_rewritten
+          when: docker_daemon_cleaned | length > 0
+
+        - name: Remove the now empty Docker daemon configuration
+          ansible.builtin.file:
+            path: /etc/docker/daemon.json
+            state: absent
+          register: docker_daemon_removed
+          when: docker_daemon_cleaned | length == 0
+
+        - name: Reload Docker without stopping the lab containers
+          ansible.builtin.systemd:
+            name: docker
+            state: reloaded
+          when: docker_daemon_rewritten is changed or docker_daemon_removed is changed
+
+        - name: Read the registry mirrors used by Docker
+          ansible.builtin.command:
+            argv: [docker, info, --format, "{% raw %}{{json .RegistryConfig.Mirrors}}{% endraw %}"]
+          register: docker_active_mirrors
+          changed_when: false
+          retries: 5
+          delay: 2
+          until: docker_active_mirrors.rc == 0
+
+        - name: Check that Docker no longer uses the cache
+          ansible.builtin.assert:
+            that: (docker_active_mirrors.stdout | from_json | default([], true)) | map('regex_replace', '/+$', '') | intersect(docker_registry_mirrors) | length == 0
+            fail_msg: "Docker still uses the registry cache: {{ docker_active_mirrors.stdout }}"
+
     - name: Add user to docker group
       ansible.builtin.user:
         name: "{{ ansible_user }}"

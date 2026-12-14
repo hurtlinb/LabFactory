@@ -34,6 +34,7 @@ import {
 import { createHttpRequest, createPoolProxmox, templateDiskStorage } from '../lib/windowsPool/proxmox.js';
 import { ownershipMarker } from '../lib/windowsPool/vmidAllocator.js';
 import { activeAnnouncement, readAnnouncement, validateAnnouncement, writeAnnouncement } from '../lib/siteAnnouncement.js';
+import { fetchRegistryCacheStats, readRegistryCacheHealth } from '../lib/registryCache.js';
 import { readLabUsageSettings, recordLabUse, runningSinceFromResources, validateLabUsageSettings, writeLabUsageSettings } from '../lib/labUsage.js';
 
 const require = createRequire(import.meta.url);
@@ -2116,7 +2117,8 @@ app.get(
 
     // Windows pool worker: same Redis heartbeat as the queue workers, not a BullMQ queue.
     const poolWorker = await redisClient.hGetAll('worker:windows-pool').then(state => state.status || 'unknown').catch(() => 'unknown');
-    res.json({ postgres, proxmox, redis, workers, pool: await readPoolHealth(poolWorker) });
+    const [pool, registryCache] = await Promise.all([readPoolHealth(poolWorker), readRegistryCacheHealth()]);
+    res.json({ postgres, proxmox, redis, workers, pool, registryCache });
   })
 );
 
@@ -4295,6 +4297,16 @@ app.post('/api/lifecycle/deployments/:id/cancel-pool-wait', auth.requireRole(aut
 app.get('/api/maintenance/files', auth.requireRole(auth.ROLE_GROUPS.ADMIN_ONLY), wrapAsync(async (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json(await getBlueprintFileStorage(dbPool));
+}));
+
+// Docker Hub cache: statistics and cached images (read from the cache's stats service).
+app.get('/api/maintenance/registry-cache', auth.requireRole(auth.ROLE_GROUPS.ADMIN_ONLY), wrapAsync(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    res.json(await fetchRegistryCacheStats({ refresh: req.query.refresh === '1' }));
+  } catch (error) {
+    res.status(502).json({ error: error?.name === 'TimeoutError' ? 'Docker cache stats service timed out' : (error?.message || 'Docker cache unreachable') });
+  }
 }));
 
 app.get('/api/settings/terraform', auth.requireRole(auth.ROLE_GROUPS.ADMIN_ONLY), async (req, res) => {

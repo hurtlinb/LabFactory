@@ -139,6 +139,10 @@
             <span class="sidebar-health-icon" aria-hidden="true"></span>
             <span id="poolStatusLabel">Pool</span>
           </div>
+          <div id="registryCacheStatusIndicator" class="sidebar-health" data-state="unknown" hidden>
+            <span class="sidebar-health-icon" aria-hidden="true"></span>
+            <span id="registryCacheStatusLabel">Docker cache</span>
+          </div>
         </div>
 
       </div>
@@ -435,6 +439,33 @@
               <table class="queue-table uploaded-files-table">
                 <thead><tr><th scope="col">File</th><th scope="col">Blueprint</th><th scope="col">Size</th></tr></thead>
                 <tbody id="uploadedFilesBody"><tr><td colspan="3" class="muted">Open Maintenance to load files.</td></tr></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="panel" id="registryCachePanel" aria-labelledby="registryCacheTitle" hidden>
+            <div class="panel-head">
+              <div>
+                <p class="eyebrow">Docker Hub cache</p>
+                <h3 id="registryCacheTitle">Cached container images</h3>
+                <p class="muted">Lab VMs that install Docker pull their images through this cache during deployment, then the cache is removed from the VM. Each image is downloaded only once from Docker Hub.</p>
+              </div>
+              <button type="button" id="refreshRegistryCacheButton" class="btn btn-secondary">Refresh</button>
+            </div>
+            <dl class="file-storage-summary">
+              <div><dt>Cached images</dt><dd id="registryCacheImages">—</dd></div>
+              <div><dt>Space used</dt><dd id="registryCacheUsed">—</dd></div>
+              <div><dt>Available space</dt><dd id="registryCacheAvailable">—</dd></div>
+              <div><dt>Layer hit ratio</dt><dd id="registryCacheHitRatio">—</dd></div>
+              <div><dt>Downloaded from Docker Hub</dt><dd id="registryCachePulled">—</dd></div>
+              <div><dt>Served to lab VMs</dt><dd id="registryCacheServed">—</dd></div>
+            </dl>
+            <p class="muted">Traffic counters restart from zero when the cache restarts. An image unused for 30 days is removed from the cache.</p>
+            <p id="registryCacheStatus" class="muted" role="status" aria-live="polite"></p>
+            <div class="table-wrap uploaded-files-table-wrap">
+              <table class="queue-table registry-cache-table">
+                <thead><tr><th scope="col">Image</th><th scope="col">Tags</th><th scope="col">Platforms</th><th scope="col">Removed if unused after</th><th scope="col">Size</th></tr></thead>
+                <tbody id="registryCacheBody"><tr><td colspan="5" class="muted">Open Maintenance to load the cache.</td></tr></tbody>
               </table>
             </div>
           </article>

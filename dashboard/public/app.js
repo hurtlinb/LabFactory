@@ -187,6 +187,8 @@ const ansibleWorkerStatusIndicator = document.getElementById('ansibleWorkerStatu
 const ansibleWorkerStatusLabel = document.getElementById('ansibleWorkerStatusLabel');
 const poolStatusIndicator = document.getElementById('poolStatusIndicator');
 const poolStatusLabel = document.getElementById('poolStatusLabel');
+const registryCacheStatusIndicator = document.getElementById('registryCacheStatusIndicator');
+const registryCacheStatusLabel = document.getElementById('registryCacheStatusLabel');
 const appVersion = document.getElementById('appVersion');
 const changelogBtn = document.getElementById('changelogBtn');
 const changelogDialog = document.getElementById('changelogDialog');
@@ -338,7 +340,7 @@ async function setActiveView(view, { fromRoute = false } = {}) {
   document.body.classList.remove('nav-open');
   document.getElementById('menuToggle')?.setAttribute('aria-expanded', 'false');
   document.getElementById('pageTitle')?.focus({ preventScroll: true });
-  if (view === 'admin-settings') { void loadUploadedFiles(); void loadAnnouncementSettings(); void loadLabUsageSettings(); }
+  if (view === 'admin-settings') { void loadRegistryCache(); void loadUploadedFiles(); void loadAnnouncementSettings(); void loadLabUsageSettings(); }
   // Independent pages (separate modules, e.g. windowsPool.js) listen to the view changes.
   window.dispatchEvent(new CustomEvent('labfactory:view', { detail: { view } }));
   if (view !== 'blueprint') {
@@ -3045,6 +3047,11 @@ async function loadConnectionStatuses() {
     if (poolStatusIndicator) poolStatusIndicator.hidden = pool.status === 'none';
     applyHealthIndicator(poolStatusIndicator, poolStatusLabel, 'Pool', POOL_HEALTH_STATES[pool.status] ?? 'unknown',
       [`Windows pool: ${POOL_HEALTH_LABELS[pool.status] ?? pool.status}`, ...(pool.detail ?? [])].join('\n'));
+    // Docker Hub cache: hidden when the deployment has no cache configured.
+    const registryCache = payload?.registryCache ?? { status: 'none' };
+    if (registryCacheStatusIndicator) registryCacheStatusIndicator.hidden = registryCache.status === 'none';
+    applyHealthIndicator(registryCacheStatusIndicator, registryCacheStatusLabel, 'Docker cache', registryCache.status === 'ok' ? 'ok' : 'error',
+      registryCache.status === 'ok' ? 'Docker Hub cache responding' : `Docker Hub cache: ${registryCache.error || 'unreachable'}`);
   } catch (error) {
     const message = error.message || 'Unable to load connection statuses';
     applyHealthIndicator(postgresStatusIndicator, postgresStatusLabel, 'Postgres', 'error', message);
@@ -3053,6 +3060,7 @@ async function loadConnectionStatuses() {
     applyHealthIndicator(terraformWorkerStatusIndicator, terraformWorkerStatusLabel, 'Terraform Worker', 'error', message);
     applyHealthIndicator(ansibleWorkerStatusIndicator, ansibleWorkerStatusLabel, 'Ansible Worker', 'error', message);
     applyHealthIndicator(poolStatusIndicator, poolStatusLabel, 'Pool', 'error', message);
+    applyHealthIndicator(registryCacheStatusIndicator, registryCacheStatusLabel, 'Docker cache', 'error', message);
   }
 }
 
@@ -3417,6 +3425,66 @@ async function loadUploadedFiles() {
 }
 
 document.getElementById('refreshUploadedFilesButton')?.addEventListener('click', loadUploadedFiles);
+
+let registryCacheLoading = false;
+async function loadRegistryCache({ refresh = false } = {}) {
+  const panel = document.getElementById('registryCachePanel');
+  if (!state.isAdmin || !panel || registryCacheLoading) return;
+  const button = document.getElementById('refreshRegistryCacheButton');
+  const status = document.getElementById('registryCacheStatus');
+  const body = document.getElementById('registryCacheBody');
+  registryCacheLoading = true;
+  button.disabled = true;
+  panel.setAttribute('aria-busy', 'true');
+  status.textContent = 'Loading cache information...';
+  status.style.color = '';
+  try {
+    const cache = await fetchJson('/api/maintenance/registry-cache' + (refresh ? '?refresh=1' : ''));
+    panel.hidden = !cache.configured;
+    if (!cache.configured) return;
+    const setValue = (id, text, title = '') => {
+      const node = document.getElementById(id);
+      node.textContent = text;
+      node.title = title;
+    };
+    const bytes = value => (Number.isFinite(value) ? formatStorageBytes(value) : '—');
+    const bytesTitle = value => (Number.isFinite(value) ? value.toLocaleString() + ' bytes' : '');
+    const { proxy, storage } = cache;
+    setValue('registryCacheImages', cache.imageCount.toLocaleString(), `${cache.tagCount.toLocaleString()} tag(s)`);
+    setValue('registryCacheUsed', bytes(storage.usedBytes), bytesTitle(storage.usedBytes));
+    setValue('registryCacheAvailable', bytes(storage.freeBytes),
+      Number.isFinite(storage.totalBytes) ? `${formatStorageBytes(storage.totalBytes)} volume` : '');
+    setValue('registryCacheHitRatio', proxy.layerHitRatio === null ? '—' : Math.round(proxy.layerHitRatio * 100) + ' %',
+      `${proxy.hits.toLocaleString()} hit(s), ${proxy.misses.toLocaleString()} miss(es), ${proxy.requests.toLocaleString()} request(s)`);
+    setValue('registryCachePulled', bytes(proxy.pulledFromHubBytes), bytesTitle(proxy.pulledFromHubBytes));
+    setValue('registryCacheServed', bytes(proxy.servedBytes), bytesTitle(proxy.servedBytes));
+    body.innerHTML = cache.images.length ? cache.images.map(image => {
+      const name = image.repository.replace(/^library\//, '');
+      const tags = image.tags.map(tag => '<span class="registry-cache-tag" title="' + escapeHtmlAttr(tag.digest + (tag.sizeBytes ? ' · ' + formatStorageBytes(tag.sizeBytes) : '')) + '">' + escapeHtml(tag.tag) + '</span>').join('');
+      const platforms = [...new Set(image.tags.flatMap(tag => tag.platforms ?? []))];
+      const expires = image.expiresAt ? new Date(image.expiresAt) : null;
+      return '<tr><td title="' + escapeHtmlAttr(image.repository) + '">' + escapeHtml(name) + '</td>'
+        + '<td><div class="registry-cache-tags">' + (tags || '<span class="muted">—</span>') + '</div></td>'
+        + '<td>' + (platforms.length ? escapeHtml(platforms.join(', ')) : '<span class="muted">Manifest only</span>') + '</td>'
+        + '<td>' + (expires ? escapeHtml(expires.toLocaleDateString()) : '—') + '</td>'
+        + '<td title="' + escapeHtmlAttr(bytesTitle(image.sizeBytes)) + '">' + bytes(image.sizeBytes) + '</td></tr>';
+    }).join('') : '<tr><td colspan="5" class="muted">No image in the cache yet.</td></tr>';
+    status.textContent = cache.ok
+      ? 'Updated ' + new Date(cache.collectedAt || Date.now()).toLocaleTimeString()
+      : 'The cache registry does not respond: deployments pull directly from Docker Hub.';
+    status.style.color = cache.ok ? '' : 'var(--danger)';
+  } catch (error) {
+    panel.hidden = false;
+    status.textContent = 'Unable to load the Docker Hub cache: ' + error.message;
+    status.style.color = 'var(--danger)';
+  } finally {
+    registryCacheLoading = false;
+    button.disabled = false;
+    panel.setAttribute('aria-busy', 'false');
+  }
+}
+
+document.getElementById('refreshRegistryCacheButton')?.addEventListener('click', () => loadRegistryCache({ refresh: true }));
 
 async function loadTerraformSettings() {
   if (!terraformSettingsForm || !terraformSettingsStatus) return;
