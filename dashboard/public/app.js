@@ -1028,7 +1028,7 @@ function renderCanvas() {
       const template = state.templates.find(item => item.id === vm.templateId);
       const vmPills = [];
       for (const [index, block] of (vm.config?.ansibleTasks || []).entries()) {
-        vmPills.push(`<span class="mini-pill vm-customization-pill"><span>Ansible ${index + 1}: ${escapeHtml(block.name)}${block.enabled === false ? ' (disabled)' : ''}</span>${renderBlueprintPillAction({ action: 'edit-ansible-tasks', fileId: block.id, label: 'Edit Ansible tasks', icon: 'Edit' })}${renderBlueprintPillAction({ action: 'remove-customization', customizationKey: 'ansible-tasks', fileId: block.id, label: 'Remove Ansible tasks', icon: '×' })}</span>`);
+        vmPills.push(`<span class="mini-pill vm-customization-pill"><span>Ansible ${index + 1}: ${escapeHtml(block.name)}${block.enabled === false ? ' (disabled)' : ''}</span>${locked ? `<button class="pill-action-button" type="button" data-action="view-ansible-tasks" data-file-id="${escapeHtmlAttr(block.id)}" aria-label="View Ansible tasks" title="View Ansible tasks (read only)">${uiIcon('eye')}</button>` : ''}${renderBlueprintPillAction({ action: 'edit-ansible-tasks', fileId: block.id, label: 'Edit Ansible tasks', icon: 'Edit' })}${renderBlueprintPillAction({ action: 'remove-customization', customizationKey: 'ansible-tasks', fileId: block.id, label: 'Remove Ansible tasks', icon: '×' })}</span>`);
       }
       for (const file of getVmFileUploads(vm.config)) {
         vmPills.push(`<span class="mini-pill vm-customization-pill"><span>File: ${escapeHtml(file.name)} &rarr; ${escapeHtml(file.directory)}</span>${renderBlueprintPillAction({ action: "edit-file-upload", fileId: file.id, label: "Edit uploaded file", icon: "Edit" })}${renderBlueprintPillAction({ action: "remove-customization", customizationKey: "file-upload", fileId: file.id, label: "Remove uploaded file", icon: "x" })}</span>`);
@@ -1119,7 +1119,13 @@ function renderCanvas() {
     })
     .join('');
 
-  if (locked) return;
+  if (locked) {
+    canvasVmList.querySelectorAll('[data-action="view-ansible-tasks"]').forEach(button => {
+      const vmId = button.closest('.vm-card')?.dataset.vmId;
+      button.addEventListener('click', () => promptAnsibleTasks(vmId, button.dataset.fileId));
+    });
+    return;
+  }
 
   canvasVmList.querySelectorAll('.vm-card').forEach(card => {
     const vmId = card.dataset.vmId;
@@ -4627,10 +4633,11 @@ async function promptFileUpload(vmId, fileId = null) {
 
 
 function promptAnsibleTasks(vmId, blockId) {
-  if (isCurrentBlueprintLocked()) return;
+  const readOnly = isCurrentBlueprintLocked();
   const vm = state.currentBlueprint.vms.find(item => item.id === vmId);
   if (!vm) return;
   const blocks = vm.config?.ansibleTasks || [];
+  if (readOnly && !blocks.some(block => block.id === blockId)) return;
   if (!blockId && blocks.length >= 20) {
     showMessage(globalStatus, 'A VM supports at most 20 Ansible task blocks.', 'danger', 4000);
     return;
@@ -4687,6 +4694,17 @@ function promptAnsibleTasks(vmId, blockId) {
   }
   form.onsubmit = event => { event.preventDefault(); void submit(); };
   form.querySelectorAll('button').forEach(button => { button.disabled = false; });
+  for (const name of ['blockName', 'yaml', 'variables', 'position']) field(name).readOnly = readOnly;
+  field('enabled').disabled = readOnly;
+  const apply = document.getElementById('ansibleTasksApply');
+  if (apply) apply.hidden = readOnly;
+  const title = document.getElementById('ansibleTasksTitle');
+  if (title) title.textContent = readOnly ? 'Ansible tasks (read only)' : 'Ansible tasks';
+  cancel.textContent = readOnly ? 'Close' : 'Cancel';
+  if (readOnly) {
+    form.oninput = null;
+    message.textContent = 'Blueprint locked. Duplicate it to change these tasks.';
+  }
   dialog.showModal();
-  field('blockName').focus();
+  (readOnly ? cancel : field('blockName')).focus?.();
 }
