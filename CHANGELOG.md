@@ -2,6 +2,10 @@
 
 Les nouvelles fonctionnalités de LabFactory, par version. Les releases contenant uniquement des correctifs ou des ajustements ne sont pas affichées.
 
+## [3.2.0] — 2026-12-14
+
+- Ajout d'un cache local pour les images DockerHub
+
 ## [3.1.0] — 2026-11-25
 
 - UI improvements
