@@ -10,6 +10,7 @@ import { acquireJobLocks, tryJobLocks, recoverDeploymentJobs, workerConcurrency 
 import { createTerraformJobDirectory } from '../lib/terraformJobDirectory.js';
 import { checkPlannedVmids } from '../lib/vmidAvailability.js';
 import { safelyRecordDuration } from '../lib/deploymentDurations.js';
+import { dockerRegistryMirrors } from '../lib/dockerRegistryMirrors.js';
 
 const vmPlan = (actions = ['create'], before = null, vmid = 49690) => ({
   format_version: '1.2', resource_changes: [{ address: 'proxmox_vm_qemu.lab_vm', type: 'proxmox_vm_qemu', change: { actions, before, after: { vmid } } }]
@@ -259,7 +260,7 @@ test('Ansible processor shares the lab lock with Terraform and releases it after
     safelyRecordDuration, finishDeploymentDuration: async () => {},
     AbortController, DelayedError, acquireJobLocks, workerConcurrency,
     process: { env: {} }, console: { log() {}, warn() {}, error() {} },
-    activeAnsibleTasks: () => [], getFileUploads: () => [],
+    activeAnsibleTasks: () => [], getFileUploads: () => [], dockerRegistryMirrors,
     safeUpdateDeploymentStatus: async (id, status) => { transitions.push([id, status]); return true; }
   };
   vm.runInNewContext(source.slice(source.indexOf('export function startAnsibleWorker'), source.indexOf('export async function resetStalledAnsibleDeployments')).replace('export function', 'function') + '\nstartAnsibleWorker({});', sandbox);
