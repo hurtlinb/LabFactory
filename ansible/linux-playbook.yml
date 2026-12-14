@@ -77,6 +77,29 @@
         update_cache: true
       when: install_docker | default(false) | bool
 
+    # Docker Hub pull-through cache (DOCKER_REGISTRY_MIRRORS): avoids the
+    # per-public-IP pull rate limit shared by every lab VM. If the mirror is
+    # unreachable, dockerd falls back to Docker Hub.
+    - name: Configure Docker registry mirror
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        content: "{{ {'registry-mirrors': docker_registry_mirrors, 'insecure-registries': docker_insecure_registries | default([])} | to_nice_json }}\n"
+        owner: root
+        group: root
+        mode: '0644'
+      register: docker_daemon_config
+      when:
+        - install_docker | default(false) | bool
+        - docker_registry_mirrors | default([]) | length > 0
+
+    - name: Restart Docker to apply the registry mirror
+      ansible.builtin.systemd:
+        name: docker
+        state: restarted
+      when:
+        - install_docker | default(false) | bool
+        - docker_daemon_config is changed
+
     - name: Add user to docker group
       ansible.builtin.user:
         name: "{{ ansible_user }}"

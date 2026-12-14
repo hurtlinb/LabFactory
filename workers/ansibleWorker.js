@@ -3,6 +3,7 @@ import { runReadinessCommand } from '../lib/readinessConcurrency.js';
 import { activeAnsibleTasks, guestPasswordFor } from '../lib/ansibleTasks.js';
 import { acquireJobLocks, recoverDeploymentJobs, workerConcurrency } from '../lib/jobConcurrency.js';
 import { runAnsibleTaskBlock } from '../lib/runAnsibleTasks.js';
+import { dockerRegistryMirrors } from '../lib/dockerRegistryMirrors.js';
 import { getFileUploads, resolveFileUpload } from '../lib/blueprintFiles.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -277,7 +278,8 @@ export function startAnsibleWorker(connection) {
         terraform_status: 'apply-complete',
         timezone_targets: Array.isArray(job.data.timezoneTargets) ? job.data.timezoneTargets : [],
         linux_default_username: String(job.data.linuxDefaultUsername ?? '').trim() || 'ubuntu',
-        windows_admin_password: String(job.data.windowsAdminPassword ?? '').trim() || null
+        windows_admin_password: String(job.data.windowsAdminPassword ?? '').trim() || null,
+        ...dockerRegistryMirrors()
       };
 
       let fileStagingDirectory;
