@@ -211,12 +211,15 @@ Important points:
 ## Ubuntu Template Preparation
 To prepare an Ubuntu VM before converting it to a Proxmox template:
 
-1. Install Cloud-Init, the QEMU guest agent, and OpenSSH server:
+1. Update the system, then install Cloud-Init, the QEMU guest agent, and OpenSSH server:
 
 ```bash
 sudo apt update
+sudo apt full-upgrade -y
 sudo apt install -y cloud-init qemu-guest-agent openssh-server
 ```
+
+A template that is not up to date makes every clone run `unattended-upgrades` on its first boot. It holds the dpkg lock, delays package installation (Docker CE) and slows the reboots of the customization: one slow VM delays the whole lab, because custom tasks start only once every VM has finished its preparation. Refresh the template regularly (see [Refreshing an existing template](#refreshing-an-existing-template)).
 
 2. Enable the guest agent and SSH:
 
@@ -277,26 +280,40 @@ The configured address and route should be applied automatically, without early 
 
 References: [Ubuntu 26.04 Dracut/Netplan conflict and dyn-netconf workaround](https://discourse.ubuntu.com/t/server-installation-creates-conflicting-dracut-and-netplan-networking-configuration/87238), [Dracut image generation](https://dracut-ng.github.io/dracut/man/dracut.8.html).
 
-5. After completing the preparation and reboot checks, clean the Cloud-Init state before turning the VM into a template:
+5. Optionally stop the apt timers from catching up immediately on the first boot of each clone. Their `Persistent=true` setting otherwise starts `apt-daily` and `apt-daily-upgrade` right after boot, because the template's last run is in the past:
 
 ```bash
-sudo cloud-init clean --logs
+for timer in apt-daily apt-daily-upgrade; do
+  sudo mkdir -p "/etc/systemd/system/${timer}.timer.d"
+  printf '[Timer]\nPersistent=false\n' \
+    | sudo tee "/etc/systemd/system/${timer}.timer.d/labfactory.conf"
+done
+sudo systemctl daemon-reload
 ```
 
-6. Remove machine identifiers to avoid duplicate identities and network conflicts on clones:
+Security updates still run at the next scheduled time of the timers.
+
+6. After completing the preparation and reboot checks, clean the apt cache and the Cloud-Init state before turning the VM into a template:
+
+```bash
+sudo apt clean
+sudo cloud-init clean --logs --seed
+```
+
+7. Remove machine identifiers to avoid duplicate identities and network conflicts on clones:
 
 ```bash
 sudo truncate -s 0 /etc/machine-id
 sudo rm /var/lib/dbus/machine-id
 ```
 
-7. Optionally remove existing SSH host keys so they are regenerated on first boot:
+8. Optionally remove existing SSH host keys so they are regenerated on first boot:
 
 ```bash
 sudo rm -f /etc/ssh/ssh_host_*
 ```
 
-8. Power off the VM:
+9. Power off the VM:
 
 ```bash
 sudo poweroff
@@ -306,7 +323,27 @@ Once the VM is powered off, convert it into a Proxmox template.
 
 LabFactory expects Linux guest customization over SSH. The template must therefore expose an SSH server and allow login for the configured `linux_default_username`.
 
-9. Validate the template with a **new clone** deployed by LabFactory, with a static IP configured in the blueprint. Before any manual `netplan apply`, verify that the clone receives its intended IP and gateway on its first boot, that Cloud-Init has no interface-renaming errors, and that SSH/customization succeeds. A reboot of the template alone does not validate first-boot behavior on a new clone. LabFactory intentionally requests DHCP when no static IP is configured for the VM.
+10. Validate the template with a **new clone** deployed by LabFactory, with a static IP configured in the blueprint. Before any manual `netplan apply`, verify that the clone receives its intended IP and gateway on its first boot, that Cloud-Init has no interface-renaming errors, and that SSH/customization succeeds. A reboot of the template alone does not validate first-boot behavior on a new clone. LabFactory intentionally requests DHCP when no static IP is configured for the VM.
+
+### Refreshing an existing template
+
+Proxmox cannot boot a template directly. To update one:
+
+1. Make a **full clone** of the template and start it.
+2. Log in and update the system:
+
+```bash
+sudo apt update
+sudo apt full-upgrade -y
+sudo apt autoremove --purge -y
+sudo reboot
+```
+
+3. After the reboot, check that `unattended-upgrades` has finished (`systemctl status unattended-upgrades`, no `apt`/`dpkg` process left), then repeat steps 5 to 9 above (apt timers if not already done, cleanup, machine identifiers, SSH host keys, power off) and clear the shell history (`history -c`).
+4. Convert the clone into a template.
+5. In LabFactory, update the **Proxmox template VMID** of the VM model, then validate it with a new deployment as in step 10.
+
+Keep the old template until the new one has been validated; delete it afterwards. Deployed labs keep working: full clones do not depend on their template. Linked clones do, so destroy the labs that use linked clones of the old template before deleting it.
 
 ## Windows Template Preparation
 The Windows template preparation flow is the same for Windows Server 2022 and Windows 11.
@@ -389,6 +426,10 @@ Example Keycloak values:
 - `OIDC_CLIENT_ID=labfactory-dashboard`
 - `OIDC_CLIENT_SECRET=<only for confidential clients>`
 
+Optional Docker Hub cache (see [Docker Hub cache](#docker-hub-cache)):
+- `DOCKER_REGISTRY_MIRRORS` comma-separated registry mirror URLs given to the Docker CE customization, for example `http://10.16.0.204:30500,http://10.16.0.205:30500`. `http://` mirrors are also added to Docker's `insecure-registries`. Invalid entries, URLs containing credentials and duplicates are ignored. Empty: no mirror is configured on the lab VMs.
+- `REGISTRY_CACHE_STATS_URL` URL of the cache statistics service read by the dashboard, for example `http://registry-cache-stats:5002` in the cache's namespace or `http://registry-cache-stats.labfactory-dev:5002` from another namespace. Empty: the Maintenance section and the sidebar indicator are hidden.
+
 ## Redis Security
 Redis is used as the BullMQ backend and is expected to run behind the internal Docker network only.
 
@@ -428,6 +469,7 @@ http://localhost:8080
 - Redis should stay on the internal Docker network unless you also add network-level restrictions and secret management.
 - `config/terraform-settings.json` is still mounted and available, but the old settings form is no longer used for operational parameters.
 - The old `terraform-validator` service has been removed from the stack.
+- The sidebar footer shows the version from `APP_VERSION`, set at image build time. Prod images show the release tag without its `v` prefix (for example `3.2.3`). Dev images show `<package.json version>-dev (<commit>)` when `package.json` is ahead of the last tag (for example `3.2.1-dev (fd05ca7)`), otherwise the `git describe --tags` output.
 
 ## Cleanup
 - Stop containers:
@@ -472,7 +514,7 @@ All enabled blocks run automatically at the very end of customization, after Lin
 
 Each successful block has a content-based checkpoint. **Resume incomplete customizations** preserves completed standard steps and blocks. A failed block is not automatically retried; an explicit resume reruns that whole block, including tasks that may already have taken effect. Design blocks accordingly. VM details show block status, duration and bounded output. `no_log: true` should be used for tasks handling sensitive output. A block has a 30-minute timeout.
 
-Collections are pinned centrally in `ansible/collections.json` (JSON is also valid Ansible requirements YAML). The image includes `ansible.windows` 2.6.0 with `win_dns_record`, and `community.docker` 3.13.3; there is no runtime Galaxy installation. To use `docker_container`, configure Docker on the Linux VM first (the Docker CE customization also installs `python3-requests`). Modules can require additional guest packages or services.
+Collections are pinned centrally in `ansible/collections.json` (JSON is also valid Ansible requirements YAML). The image includes `ansible.windows` 2.6.0 with `win_dns_record`, and `community.docker` 3.13.3; there is no runtime Galaxy installation. To use `docker_container`, configure Docker on the Linux VM first (the Docker CE customization also installs `python3-requests`). Modules can require additional guest packages or services. When the Docker Hub cache is configured, task blocks pull their images through it; the cache is removed from the VM after the task blocks (see [Docker Hub cache](#docker-hub-cache)).
 
 Build and restart the Compose services after upgrading:
 
@@ -497,7 +539,7 @@ Tests: `node --test tests/ansibleTasks.test.js tests/ansibleTasks.ui.test.js tes
 
 Drag **Upload File** onto a Windows or Linux VM, choose a file and an absolute destination directory (for example `C:\LabFiles` or `/opt/lab/files`). **Save and upload** saves the blueprint and streams the file to application storage with upload progress. The lab guest password must be set. Add the customization again to attach another file to the same VM. Each file has its own destination, edit button and remove button. Existing single-file configurations remain supported. Removing the customization takes effect when the blueprint is saved.
 
-Ansible creates the destination directory, including missing parents, then copies the file with its original name. An existing file at that destination is replaced. Linux files are owned by the privileged Ansible user and use mode `0644`.
+Ansible creates the destination directory, including missing parents, then copies the file with its original name. An existing file at that destination is replaced. Linux files are owned by the privileged Ansible user and use mode `0644`. On Linux, files are copied after the final reboot of the customization, because Ubuntu empties `/tmp` at boot; they are therefore present when the Ansible task blocks run.
 
 File contents are stored on disk, never in PostgreSQL or Redis. PostgreSQL keeps only the file reference, name, size and destination in the VM configuration. Docker Compose mounts the persistent `blueprint-files` volume in the dashboard (read/write) and Ansible worker (read-only). For other deployments, mount the same persistent storage on both services and set `BLUEPRINT_FILES_DIR` to its path; the default is `data/blueprint-files` under the application root. Include that directory in backups alongside the database.
 
@@ -518,6 +560,31 @@ Labs show successful, failed and pending customization counts. VM details show t
 For the HTTP integration test, start an isolated dashboard with a test PostgreSQL database, Redis and file directory, then set `BLUEPRINT_FILES_TEST_DATABASE_URL`, `BLUEPRINT_FILES_TEST_API_URL`, and `BLUEPRINT_FILES_TEST_STORAGE` and run `node --test tests/blueprintFiles.http.test.js`. It uploads 300 MiB and checks save, replacement, customization removal and blueprint deletion.
 
 Guest readiness probes (Windows WinRM, Linux SSH, and Windows reconnect) share a FIFO limit across all labs in each worker process. `GUEST_READINESS_CONCURRENCY` defaults to 4 (range 1?8). Each attempt releases its slot before retry backoff; cancelled queued probes never launch. This bounds readiness subprocess memory independently of Terraform and lab job concurrency.
+
+
+### Docker CE customization
+
+The Docker CE customization installs Docker CE from the official Docker apt repository, with `python3-requests` for the `community.docker` modules. On a freshly cloned VM, `unattended-upgrades` can hold the dpkg lock for several minutes. The apt tasks therefore wait up to 15 minutes for the lock and are retried (up to 45 times, every 20 seconds) on transient errors: dpkg lock held, failed downloads, DNS resolution failures, network timeouts and refused connections. Downloading the Docker GPG key is retried 20 times, every 15 seconds. Other apt errors fail immediately.
+
+Linux customization order: Linux preparation (hostname, timezone, disk, Docker CE and its registry mirror), final reboot, copy of uploaded files, then Ansible task blocks once every VM of the lab is ready, then removal of the Docker Hub cache.
+
+### Docker Hub cache
+
+Labs that start many containers quickly reach Docker Hub's anonymous pull limit, which is counted per public IP address. LabFactory can configure a local pull-through cache as Docker's `registry-mirrors` on the lab VMs: each image is downloaded once from Docker Hub, then served by the cache to every lab.
+
+The cache is a `registry:3` (Distribution) server in proxy mode, deployed on the RKE2 cluster in the `labfactory-dev` namespace and shared by dev and prod. Its manifests are kept outside this repository and outside GitOps (`Cluster RKE2/v2/registry-cache`, applied with `kubectl apply -k`):
+- the registry is exposed through a NodePort (`30500`) on the worker nodes, reachable from the lab VMs;
+- images unused for 30 days are removed (`REGISTRY_PROXY_TTL=720h`), on a 100 GiB Longhorn volume;
+- pulls are anonymous by default; Docker Hub credentials can be added to raise the limit (see `secrets.example.yaml`);
+- a `registry-cache-stats` sidecar (ClusterIP service, port `5002`) reads the registry's Prometheus metrics and storage read-only and exposes them to the dashboard.
+
+Configure `DOCKER_REGISTRY_MIRRORS` on the Ansible worker and `REGISTRY_CACHE_STATS_URL` on the dashboard (see [Environment](#environment)). Only the official Docker Hub registry is cached; images from other registries (`ghcr.io`, `quay.io`, ...) are pulled directly. If the cache is unreachable, Docker falls back to Docker Hub.
+
+Students must not keep access to the cache. After the Ansible task blocks, LabFactory removes the mirrors from `/etc/docker/daemon.json` on each Linux VM with Docker CE, reloads Docker (running containers are not restarted) and checks with `docker info` that the mirror is no longer used. The `registry-mirrors` and `insecure-registries` keys are kept as empty lists, because a Docker reload ignores keys removed from the file. A removal failure marks the VM as failed; **Resume incomplete customizations** reruns only the removal. Images already pulled remain on the VM.
+
+Administrators can inspect **Maintenance > Docker Hub cache**: number of cached images, space used and available, layer hit ratio, data downloaded from Docker Hub and served to lab VMs, and the list of images with their tags, platforms, expiry and size. Counters restart from zero when the registry restarts. The sidebar shows a **Docker cache** indicator when `REGISTRY_CACHE_STATS_URL` is set.
+
+Validation: `node --test tests/dockerRegistryMirrors.test.js tests/dockerMirrorCleanup.test.js tests/registryCache.test.js`.
 
 
 ### VM snapshots
