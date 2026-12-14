@@ -31,6 +31,15 @@
         update_cache: true
         # unattended-upgrades often runs right after the first boot of a clone.
         lock_timeout: 900
+      register: docker_prerequisites
+      # lock_timeout only covers python-apt's own lock: apt-get fails at once (rc 100)
+      # when unattended-upgrades takes the dpkg lock between the cache update and the
+      # install. Retry on that error only, for up to 15 minutes.
+      retries: 45
+      delay: 20
+      until: >-
+        docker_prerequisites is succeeded or
+        ((docker_prerequisites.msg | default('')) ~ (docker_prerequisites.stderr | default(''))) is not search('Could not get lock|Unable to acquire the dpkg')
       when: install_docker | default(false) | bool
 
     - name: Create /etc/apt/keyrings directory
@@ -81,6 +90,15 @@
         state: present
         update_cache: true
         lock_timeout: 900
+      register: docker_packages
+      # lock_timeout only covers python-apt's own lock: apt-get fails at once (rc 100)
+      # when unattended-upgrades takes the dpkg lock between the cache update and the
+      # install. Retry on that error only, for up to 15 minutes.
+      retries: 45
+      delay: 20
+      until: >-
+        docker_packages is succeeded or
+        ((docker_packages.msg | default('')) ~ (docker_packages.stderr | default(''))) is not search('Could not get lock|Unable to acquire the dpkg')
       when: install_docker | default(false) | bool
 
     # Docker Hub pull-through cache (DOCKER_REGISTRY_MIRRORS): avoids the
