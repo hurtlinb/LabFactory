@@ -1,6 +1,11 @@
 - name: Apply Linux guest customization
   hosts: linux_timezone_targets
   gather_facts: false
+  vars:
+    # Transient apt errors retried by the Docker install tasks: dpkg lock held by
+    # unattended-upgrades, and network failures (timeouts, unreachable mirror, DNS).
+    labfactory_apt_transient_errors: >-
+      Could not get lock|Unable to acquire the dpkg|Failed to fetch|Unable to fetch some archives|Could not fetch updated apt files|Temporary failure resolving|Could not resolve|timed out|Network is unreachable|Could not connect|Connection refused|Connection failed
   tasks:
     - name: Display lab context
       ansible.builtin.debug:
@@ -34,12 +39,13 @@
       register: docker_prerequisites
       # lock_timeout only covers python-apt's own lock: apt-get fails at once (rc 100)
       # when unattended-upgrades takes the dpkg lock between the cache update and the
-      # install. Retry on that error only, for up to 15 minutes.
+      # install. Retry on transient errors only (dpkg lock, network), for up to 15
+      # minutes; any other error fails at once.
       retries: 45
       delay: 20
       until: >-
         docker_prerequisites is succeeded or
-        ((docker_prerequisites.msg | default('')) ~ (docker_prerequisites.stderr | default(''))) is not search('Could not get lock|Unable to acquire the dpkg')
+        ((docker_prerequisites.msg | default('')) ~ (docker_prerequisites.stderr | default(''))) is not search(labfactory_apt_transient_errors)
       when: install_docker | default(false) | bool
 
     - name: Create /etc/apt/keyrings directory
@@ -54,6 +60,12 @@
         url: https://download.docker.com/linux/ubuntu/gpg
         dest: /etc/apt/keyrings/docker.asc
         mode: '0444'
+      register: docker_gpg_key
+      # Network failures (download.docker.com unreachable or timing out): retry for
+      # up to 5 minutes.
+      retries: 20
+      delay: 15
+      until: docker_gpg_key is succeeded
       when: install_docker | default(false) | bool
 
     - name: Get dpkg architecture
@@ -93,12 +105,13 @@
       register: docker_packages
       # lock_timeout only covers python-apt's own lock: apt-get fails at once (rc 100)
       # when unattended-upgrades takes the dpkg lock between the cache update and the
-      # install. Retry on that error only, for up to 15 minutes.
+      # install. Retry on transient errors only (dpkg lock, network), for up to 15
+      # minutes; any other error fails at once.
       retries: 45
       delay: 20
       until: >-
         docker_packages is succeeded or
-        ((docker_packages.msg | default('')) ~ (docker_packages.stderr | default(''))) is not search('Could not get lock|Unable to acquire the dpkg')
+        ((docker_packages.msg | default('')) ~ (docker_packages.stderr | default(''))) is not search(labfactory_apt_transient_errors)
       when: install_docker | default(false) | bool
 
     # Docker Hub pull-through cache (DOCKER_REGISTRY_MIRRORS): avoids the
