@@ -29,6 +29,8 @@
           - curl
         state: present
         update_cache: true
+        # unattended-upgrades often runs right after the first boot of a clone.
+        lock_timeout: 900
       when: install_docker | default(false) | bool
 
     - name: Create /etc/apt/keyrings directory
@@ -62,6 +64,9 @@
         repo: "deb [arch={{ dpkg_arch.stdout }} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ubuntu_codename.stdout }} stable"
         state: present
         filename: docker
+        # No lock_timeout on this module: the next apt task updates the cache,
+        # waiting for the dpkg lock.
+        update_cache: false
       when: install_docker | default(false) | bool
 
     - name: Install Docker CE
@@ -75,6 +80,7 @@
           - python3-requests
         state: present
         update_cache: true
+        lock_timeout: 900
       when: install_docker | default(false) | bool
 
     # Docker Hub pull-through cache (DOCKER_REGISTRY_MIRRORS): avoids the
