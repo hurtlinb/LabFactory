@@ -19,11 +19,23 @@ jobs:
         id: sha
         run: echo "sha=$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
 
-      # Version shown by the dev dashboard: last release tag + commits since it,
-      # e.g. "3.0.1-4-g2f0b907" ("3.0.1" on the tagged commit itself).
+      # Version shown by the dev dashboard:
+      # - package.json ahead of the last release tag (bumped, release not published yet):
+      #   "3.2.1-dev (fd05ca7)";
+      # - otherwise last release tag + commits since it, e.g. "3.0.1-4-g2f0b907"
+      #   ("3.0.1" on the tagged commit itself).
       - name: Get dev version
         id: version
-        run: echo "version=$(git describe --tags --always)" >> $GITHUB_OUTPUT
+        run: |
+          package_version=$(jq -r .version package.json)
+          last_tag=$(git describe --tags --abbrev=0 2>/dev/null || echo 0.0.0)
+          if [ "$package_version" != "${last_tag#v}" ] && \
+             [ "$(printf '%s\n%s\n' "${last_tag#v}" "$package_version" | sort -V | tail -1)" = "$package_version" ]; then
+            version="${package_version}-dev (${{ steps.sha.outputs.sha }})"
+          else
+            version=$(git describe --tags --always)
+          fi
+          echo "version=${version}" >> $GITHUB_OUTPUT
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
