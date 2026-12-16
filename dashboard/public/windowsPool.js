@@ -93,7 +93,7 @@ function renderWarnings() {
   if (!element) return;
   const warnings = [];
   if (overview.settings?.paused) {
-    warnings.push('The pool is suspended: no VM is prepared or assigned. Uncheck "Suspended" and save the settings to start it.');
+    warnings.push('The pool is suspended: no VM is prepared or assigned. Turn on "Pool active" and save the settings to start it.');
   }
   for (const t of overview.templates.filter(item => item.config?.enabled && item.config.readyTarget === 0)) {
     warnings.push(`${t.name} is enabled with a ready reserve of 0: no VM is prepared in advance, labs will wait for a full preparation (about 7 minutes).`);
@@ -121,7 +121,7 @@ function renderSettings() {
   const s = overview.settings;
   if (!s) return;
   if (document.activeElement?.closest?.('#poolSettingsForm')) return; // do not overwrite an edit in progress
-  $('poolPaused').checked = s.paused;
+  $('poolActive').checked = !s.paused;
   $('poolProxmoxPool').value = s.proxmoxPool ?? '';
   $('poolDnsServers').value = (s.dnsServers ?? []).join(', ');
   $('poolMaxCapacity').value = s.maxCapacity ?? '';
@@ -266,8 +266,8 @@ function bind() {
       return status('Not saved: the maximum age of a ready VM must be between 1 and 365 days, or empty.', 'danger', 'poolSettingsStatus');
     }
     void act(() => api('/api/windows-pool/settings', { method: 'PUT', body: JSON.stringify({
-      paused: $('poolPaused').checked, proxmoxPool: proxmoxPool || null, dnsServers, vmidMin, vmidMax, maxCapacity, node, storage, maxParallelPreparations, maxReadyAgeDays
-    }) }), () => ($('poolPaused').checked ? 'Settings saved. The pool is suspended.' : 'Settings saved. The pool is active.'), 'poolSettingsStatus');
+      paused: !$('poolActive').checked, proxmoxPool: proxmoxPool || null, dnsServers, vmidMin, vmidMax, maxCapacity, node, storage, maxParallelPreparations, maxReadyAgeDays
+    }) }), () => ($('poolActive').checked ? 'Settings saved. The pool is active.' : 'Settings saved. The pool is suspended.'), 'poolSettingsStatus');
   });
 
   document.querySelector(`.page[data-view="${VIEW}"]`)?.addEventListener('click', async event => {

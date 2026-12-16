@@ -98,7 +98,8 @@ test('pool page: actions call the right API', async t => {
   assert.equal(page.querySelector('[data-pool-action="configure"], #poolTemplateForm'), null);
   assert.deepEqual(['poolNode', 'poolStorage', 'poolMaxParallel', 'poolMaxReadyAgeDays'].map(id => document.getElementById(id).value), ['', 'ceph-pool', '6', '9']);
   // Global settings.
-  document.getElementById('poolPaused').checked = true;
+  assert.equal(document.getElementById('poolActive').checked, true, 'pool not suspended = "Pool active" on');
+  document.getElementById('poolActive').checked = false;
   document.getElementById('poolNode').value = 'peda-pve2';
   document.getElementById('poolMaxParallel').value = '3';
   document.getElementById('poolMaxReadyAgeDays').value = '8';
@@ -151,9 +152,18 @@ test('pool page: visible errors next to the settings form, warnings', async t =>
   assert.match(templateStatus.textContent, /Not saved: node: Invalid/);
   assert.equal(document.getElementById('poolStorage').value, 'ceph-pool', 'input kept for correction');
   globalThis.fetch = failingFetch;
-  // "Suspended" toggle visible: same structure as the other dashboard switches (the .switch CSS hides the native input).
-  const toggle = document.getElementById('poolPaused').closest('.switch');
+  // "Pool active" toggle visible: same structure as the other dashboard switches (the .switch CSS hides the native input).
+  const toggle = document.getElementById('poolActive').closest('.switch');
   assert.ok(toggle.querySelector('.switch-track .switch-thumb') && toggle.querySelector('.switch-label'));
+  // Settings grouped by subject; every hint visible under its field and linked to it (no title-only help).
+  const form = document.getElementById('poolSettingsForm');
+  assert.deepEqual([...form.querySelectorAll('fieldset > legend')].map(l => l.textContent), ['Operation', 'Placement', 'Network', 'VMID range']);
+  for (const input of form.querySelectorAll('input')) {
+    assert.ok(input.labels?.length, `${input.id} has a label`);
+    assert.equal(input.getAttribute('title'), null, `${input.id}: no help hidden in a tooltip`);
+    const hint = input.getAttribute('aria-describedby');
+    assert.ok(hint && document.getElementById(hint)?.classList.contains('pool-field-hint'), `${input.id} is described by a visible hint`);
+  }
   // Pattern valid in the browsers' regular-expression mode (v flag).
   assert.doesNotThrow(() => new RegExp(`^(?:${document.getElementById('poolNode').getAttribute('pattern')})$`, 'v'));
 });

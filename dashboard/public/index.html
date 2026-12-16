@@ -516,25 +516,72 @@
               <button type="button" id="poolRefreshButton" class="btn btn-secondary">Refresh</button>
             </div>
             <div id="poolWarnings" class="status-message warning" role="alert" hidden></div>
-            <p class="muted">Windows VMs are prepared in advance (linked clones, network disconnected) and assigned to labs on deployment. Only templates that are qualified and enabled use the pool; the others are still cloned by Terraform.</p>
+            <p class="muted">Windows VMs are prepared in advance (linked clones, network disconnected) and assigned to labs on deployment. Only enabled templates use the pool; the others are still cloned by Terraform.</p>
             <form id="poolSettingsForm" class="pool-settings-form">
-              <label class="switch">
-                <input type="checkbox" id="poolPaused">
-                <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                <span class="switch-label">Suspended (no new assignment or preparation; the ready VMs are kept and existing labs are not affected)</span>
-              </label>
-              <label>Proxmox resource pool of the stock (prepared VMs) <input id="poolProxmoxPool" type="text" placeholder="pool-dev (dev) / pool (prod)" pattern="[A-Za-z0-9._\-]{1,64}"></label>
-              <p class="muted">Once assigned to a lab, a VM moves to the labs resource pool (Terraform <code>vm_pool</code> setting: labs-dev / labs).</p>
-              <label>DNS servers (comma-separated) <input id="poolDnsServers" type="text" placeholder="195.186.4.162, 195.186.4.163"></label>
-              <label>Maximum VMs in the pool (all templates: in preparation + ready) <input id="poolMaxCapacity" type="number" min="1" max="2000" step="1" required></label>
-              <label>Node <input id="poolNode" type="text" pattern="[A-Za-z0-9._\-]{1,64}" placeholder="automatic" title="Leave empty for automatic placement (node with the fewest preparations, then the most free memory; HA moves the VMs afterwards)"></label>
-              <label>Storage of the pool VMs <input id="poolStorage" type="text" required pattern="[A-Za-z0-9._\-]{1,64}" placeholder="ceph-pool" title="Storage of the linked clones (the one of the Proxmox templates)"></label>
-              <label>Parallel preparations (all templates) <input id="poolMaxParallel" type="number" min="1" max="64" step="1" required></label>
-              <label>Maximum age of a ready VM (days) <input id="poolMaxReadyAgeDays" type="number" min="1" max="365" step="1" placeholder="no limit" title="A ready VM older than this (counted from its creation) is destroyed and replaced. Leave empty for no limit."></label>
-              <p class="muted">Stock VMs have no network: a Windows Server evaluation cannot activate online within its 10 days and then shuts down every hour. Keep this below 10 for evaluation templates. VMs assigned to labs are never affected.</p>
-              <label>First VMID of the pool <input id="poolVmidMin" type="number" min="100" step="1" placeholder="70000 (dev) / 80000 (prod)" required></label>
-              <label>Last VMID of the pool <input id="poolVmidMax" type="number" min="100" step="1" placeholder="79999 (dev) / 89999 (prod)" required></label>
-              <p class="muted" id="poolVmidRange">Dev and prod share the same Proxmox cluster: their ranges must not overlap (dev 70000–79999, prod 80000–89999). Never inside the Terraform labs (10000–60999).</p>
+              <fieldset class="pool-settings-group">
+                <legend>Operation</legend>
+                <div class="pool-field pool-field-wide">
+                  <label class="switch">
+                    <input type="checkbox" id="poolActive" aria-describedby="poolActiveHint">
+                    <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+                    <span class="switch-label">Pool active</span>
+                  </label>
+                  <p class="pool-field-hint" id="poolActiveHint">When off, no VM is prepared or assigned. Ready VMs are kept and running labs are not affected.</p>
+                </div>
+                <div class="pool-field">
+                  <label for="poolMaxCapacity">Maximum VMs</label>
+                  <input id="poolMaxCapacity" type="number" min="1" max="2000" step="1" required aria-describedby="poolMaxCapacityHint">
+                  <p class="pool-field-hint" id="poolMaxCapacityHint">All templates together, in preparation and ready.</p>
+                </div>
+                <div class="pool-field">
+                  <label for="poolMaxParallel">Parallel preparations</label>
+                  <input id="poolMaxParallel" type="number" min="1" max="64" step="1" required aria-describedby="poolMaxParallelHint">
+                  <p class="pool-field-hint" id="poolMaxParallelHint">VMs cloned or prepared at the same time, all templates together.</p>
+                </div>
+                <div class="pool-field">
+                  <label for="poolMaxReadyAgeDays">Ready VM lifetime (days)</label>
+                  <input id="poolMaxReadyAgeDays" type="number" min="1" max="365" step="1" placeholder="No limit" aria-describedby="poolMaxReadyAgeDaysHint">
+                  <p class="pool-field-hint" id="poolMaxReadyAgeDaysHint">Older ready VMs are replaced. Keep it under 10 for Windows Server evaluation templates: unactivated, they shut down every hour after 10 days.</p>
+                </div>
+              </fieldset>
+              <fieldset class="pool-settings-group">
+                <legend>Placement</legend>
+                <div class="pool-field">
+                  <label for="poolNode">Node</label>
+                  <input id="poolNode" type="text" pattern="[A-Za-z0-9._\-]{1,64}" placeholder="Automatic" aria-describedby="poolNodeHint">
+                  <p class="pool-field-hint" id="poolNodeHint">Empty: the node with the fewest preparations, then the most free memory. HA may move VMs afterwards.</p>
+                </div>
+                <div class="pool-field">
+                  <label for="poolStorage">Storage</label>
+                  <input id="poolStorage" type="text" required pattern="[A-Za-z0-9._\-]{1,64}" placeholder="ceph-pool" aria-describedby="poolStorageHint">
+                  <p class="pool-field-hint" id="poolStorageHint">Where the linked clones live: the storage of the Proxmox templates.</p>
+                </div>
+                <div class="pool-field">
+                  <label for="poolProxmoxPool">Proxmox resource pool</label>
+                  <input id="poolProxmoxPool" type="text" placeholder="pool-dev (dev) / pool (prod)" pattern="[A-Za-z0-9._\-]{1,64}" aria-describedby="poolProxmoxPoolHint">
+                  <p class="pool-field-hint" id="poolProxmoxPoolHint">Holds the prepared VMs. Once assigned, a VM moves to the labs pool (Terraform <code>vm_pool</code> setting).</p>
+                </div>
+              </fieldset>
+              <fieldset class="pool-settings-group">
+                <legend>Network</legend>
+                <div class="pool-field">
+                  <label for="poolDnsServers">DNS servers</label>
+                  <input id="poolDnsServers" type="text" placeholder="195.186.4.162, 195.186.4.163" aria-describedby="poolDnsServersHint">
+                  <p class="pool-field-hint" id="poolDnsServersHint">Comma-separated, up to 4. Set on each VM when it is assigned to a lab.</p>
+                </div>
+              </fieldset>
+              <fieldset class="pool-settings-group">
+                <legend>VMID range</legend>
+                <div class="pool-field">
+                  <label for="poolVmidMin">First VMID</label>
+                  <input id="poolVmidMin" type="number" min="100" step="1" placeholder="70000 (dev) / 80000 (prod)" required aria-describedby="poolVmidRange">
+                </div>
+                <div class="pool-field">
+                  <label for="poolVmidMax">Last VMID</label>
+                  <input id="poolVmidMax" type="number" min="100" step="1" placeholder="79999 (dev) / 89999 (prod)" required aria-describedby="poolVmidRange">
+                </div>
+                <p class="pool-field-hint pool-field-wide" id="poolVmidRange">Dev and prod share the same Proxmox cluster: their ranges must not overlap (dev 70000–79999, prod 80000–89999). Never inside the Terraform labs (10000–60999).</p>
+              </fieldset>
               <button type="submit" class="btn btn-primary">Save settings</button>
             </form>
             <div id="poolSettingsStatus" class="status-message" role="status" aria-live="polite" hidden></div>
