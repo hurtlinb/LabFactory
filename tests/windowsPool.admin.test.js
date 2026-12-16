@@ -22,7 +22,7 @@ test('Windows pool administration (P6)', { skip: !url }, async t => {
       CREATE TABLE lab_blueprints (id UUID PRIMARY KEY, name TEXT);
       CREATE TABLE classrooms (id UUID PRIMARY KEY, name TEXT);
       CREATE TABLE lab_deployments (id UUID PRIMARY KEY, status TEXT, deployment_number BIGINT, blueprint_id UUID, classroom_id UUID, last_job_id TEXT);`);
-    for (const file of ['032-windows-pool.sql', '033-windows-pool-qualification.sql', '033-windows-pool-qualification.sql', '034-windows-pool-auto-placement.sql', '035-windows-pool-replacements.sql', '036-windows-pool-simplified-activation.sql', '037-windows-pool-global-placement.sql']) {
+    for (const file of ['032-windows-pool.sql', '033-windows-pool-qualification.sql', '033-windows-pool-qualification.sql', '034-windows-pool-auto-placement.sql', '035-windows-pool-replacements.sql', '036-windows-pool-simplified-activation.sql', '037-windows-pool-global-placement.sql', '040-windows-pool-max-ready-age.sql', '040-windows-pool-max-ready-age.sql']) {
       await db.query(await fs.readFile(new URL(`../db/migrations/${file}`, import.meta.url), 'utf8')); // 033 replayed: idempotent
     }
     const tWin = randomUUID(), tLinux = randomUUID();
@@ -114,6 +114,13 @@ test('Windows pool administration (P6)', { skip: !url }, async t => {
       await assert.rejects(updatePoolSettings(db, { node: 'pve;x' }), error => error.code === 'VALIDATION');
       await assert.rejects(updatePoolSettings(db, { maxParallelPreparations: 0 }), error => error.code === 'VALIDATION');
       await assert.rejects(updatePoolSettings(db, { maxCapacity: 0 }), error => error.code === 'VALIDATION');
+      assert.equal(settings.maxReadyAgeDays, null, 'maximum age of a ready VM: no limit by default (040)');
+      await updatePoolSettings(db, { maxReadyAgeDays: 8 });
+      assert.equal((await getPoolOverview(db)).settings.maxReadyAgeDays, 8);
+      await updatePoolSettings(db, { maxReadyAgeDays: null });
+      assert.equal((await getPoolOverview(db)).settings.maxReadyAgeDays, null, 'null = no limit');
+      await assert.rejects(updatePoolSettings(db, { maxReadyAgeDays: 0 }), error => error.code === 'VALIDATION');
+      await assert.rejects(updatePoolSettings(db, { maxReadyAgeDays: 366 }), error => error.code === 'VALIDATION');
       await assert.rejects(updatePoolSettings(db, { dnsServers: ['not-an-ip'] }), error => error.code === 'VALIDATION');
       await assert.rejects(updatePoolSettings(db, { vmidMin: 1 }), error => error.code === 'VALIDATION', 'min and max go together, min >= 100');
       // VMID range (prod 80000-89999, dev 70000-79999: same Proxmox cluster).

@@ -128,6 +128,7 @@ function renderSettings() {
   $('poolNode').value = s.node ?? '';
   $('poolStorage').value = s.storage ?? '';
   $('poolMaxParallel').value = s.maxParallelPreparations ?? '';
+  $('poolMaxReadyAgeDays').value = s.maxReadyAgeDays ?? '';
   $('poolVmidMin').value = s.vmidMin ?? '';
   $('poolVmidMax').value = s.vmidMax ?? '';
 }
@@ -258,8 +259,14 @@ function bind() {
     const maxParallelPreparations = Number($('poolMaxParallel').value);
     if (!storage) return status('Not saved: the storage of the pool VMs is required.', 'danger', 'poolSettingsStatus');
     if (!Number.isInteger(maxParallelPreparations) || maxParallelPreparations < 1) return status('Not saved: at least 1 parallel preparation.', 'danger', 'poolSettingsStatus');
+    // Empty = no limit.
+    const maxAgeText = $('poolMaxReadyAgeDays').value.trim();
+    const maxReadyAgeDays = maxAgeText ? Number(maxAgeText) : null;
+    if (maxReadyAgeDays !== null && (!Number.isInteger(maxReadyAgeDays) || maxReadyAgeDays < 1 || maxReadyAgeDays > 365)) {
+      return status('Not saved: the maximum age of a ready VM must be between 1 and 365 days, or empty.', 'danger', 'poolSettingsStatus');
+    }
     void act(() => api('/api/windows-pool/settings', { method: 'PUT', body: JSON.stringify({
-      paused: $('poolPaused').checked, proxmoxPool: proxmoxPool || null, dnsServers, vmidMin, vmidMax, maxCapacity, node, storage, maxParallelPreparations
+      paused: $('poolPaused').checked, proxmoxPool: proxmoxPool || null, dnsServers, vmidMin, vmidMax, maxCapacity, node, storage, maxParallelPreparations, maxReadyAgeDays
     }) }), () => ($('poolPaused').checked ? 'Settings saved. The pool is suspended.' : 'Settings saved. The pool is active.'), 'poolSettingsStatus');
   });
 

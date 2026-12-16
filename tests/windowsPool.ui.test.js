@@ -8,7 +8,7 @@ const html = readFileSync('dashboard/public/index.html', 'utf8');
 const tWin = '11111111-1111-1111-1111-111111111111';
 const tW11 = '22222222-2222-2222-2222-222222222222';
 const overview = {
-  settings: { cluster: 'default', paused: false, proxmoxPool: 'labs-dev', dnsServers: ['195.186.4.162', '195.186.4.163'], vmidMin: 70000, vmidMax: 79999, maxCapacity: 40, node: null, storage: 'ceph-pool', maxParallelPreparations: 6 },
+  settings: { cluster: 'default', paused: false, proxmoxPool: 'labs-dev', dnsServers: ['195.186.4.162', '195.186.4.163'], vmidMin: 70000, vmidMax: 79999, maxCapacity: 40, node: null, storage: 'ceph-pool', maxParallelPreparations: 6, maxReadyAgeDays: 9 },
   templates: [
     { templateId: tWin, name: 'Windows 2022 v2', osType: 'windows-server', proxmoxTemplateVmid: 147, configured: true,
       config: { enabled: true, readyTarget: 2, maxParallelPreparations: 2, node: 'peda-pve2', storage: 'ceph-pool', revision: 1, sourceTemplateVmid: 147 },
@@ -96,15 +96,28 @@ test('pool page: actions call the right API', async t => {
   assert.equal(document.querySelector('.confirmation-dialog'), null, 'dialogs are removed once answered');
   // No configuration per template any more (migration 037): placement is in the global settings.
   assert.equal(page.querySelector('[data-pool-action="configure"], #poolTemplateForm'), null);
-  assert.deepEqual(['poolNode', 'poolStorage', 'poolMaxParallel'].map(id => document.getElementById(id).value), ['', 'ceph-pool', '6']);
+  assert.deepEqual(['poolNode', 'poolStorage', 'poolMaxParallel', 'poolMaxReadyAgeDays'].map(id => document.getElementById(id).value), ['', 'ceph-pool', '6', '9']);
   // Global settings.
   document.getElementById('poolPaused').checked = true;
   document.getElementById('poolNode').value = 'peda-pve2';
   document.getElementById('poolMaxParallel').value = '3';
+  document.getElementById('poolMaxReadyAgeDays').value = '8';
   document.getElementById('poolDnsServers').value = '10.0.0.1; 10.0.0.2';
   document.getElementById('poolSettingsForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await new Promise(r => setTimeout(r, 20));
-  assert.deepEqual(calls.find(c => c.url === '/api/windows-pool/settings').body, { paused: true, proxmoxPool: 'labs-dev', dnsServers: ['10.0.0.1', '10.0.0.2'], vmidMin: 70000, vmidMax: 79999, maxCapacity: 40, node: 'peda-pve2', storage: 'ceph-pool', maxParallelPreparations: 3 });
+  assert.deepEqual(calls.find(c => c.url === '/api/windows-pool/settings').body, { paused: true, proxmoxPool: 'labs-dev', dnsServers: ['10.0.0.1', '10.0.0.2'], vmidMin: 70000, vmidMax: 79999, maxCapacity: 40, node: 'peda-pve2', storage: 'ceph-pool', maxParallelPreparations: 3, maxReadyAgeDays: 8 });
+  // Empty maximum age = no limit (null); out of range = refused before the call.
+  calls.length = 0;
+  document.getElementById('poolMaxReadyAgeDays').value = '';
+  document.getElementById('poolSettingsForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(calls.find(c => c.url === '/api/windows-pool/settings').body.maxReadyAgeDays, null);
+  calls.length = 0;
+  document.getElementById('poolMaxReadyAgeDays').value = '400';
+  document.getElementById('poolSettingsForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(calls.find(c => c.url === '/api/windows-pool/settings'), undefined, 'out of range: not sent');
+  assert.match(document.getElementById('poolSettingsStatus').textContent, /maximum age/);
 });
 
 test('pool page: visible errors next to the settings form, warnings', async t => {

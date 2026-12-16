@@ -530,6 +530,8 @@
               <label>Node <input id="poolNode" type="text" pattern="[A-Za-z0-9._\-]{1,64}" placeholder="automatic" title="Leave empty for automatic placement (node with the fewest preparations, then the most free memory; HA moves the VMs afterwards)"></label>
               <label>Storage of the pool VMs <input id="poolStorage" type="text" required pattern="[A-Za-z0-9._\-]{1,64}" placeholder="ceph-pool" title="Storage of the linked clones (the one of the Proxmox templates)"></label>
               <label>Parallel preparations (all templates) <input id="poolMaxParallel" type="number" min="1" max="64" step="1" required></label>
+              <label>Maximum age of a ready VM (days) <input id="poolMaxReadyAgeDays" type="number" min="1" max="365" step="1" placeholder="no limit" title="A ready VM older than this (counted from its creation) is destroyed and replaced. Leave empty for no limit."></label>
+              <p class="muted">Stock VMs have no network: a Windows Server evaluation cannot activate online within its 10 days and then shuts down every hour. Keep this below 10 for evaluation templates. VMs assigned to labs are never affected.</p>
               <label>First VMID of the pool <input id="poolVmidMin" type="number" min="100" step="1" placeholder="70000 (dev) / 80000 (prod)" required></label>
               <label>Last VMID of the pool <input id="poolVmidMax" type="number" min="100" step="1" placeholder="79999 (dev) / 89999 (prod)" required></label>
               <p class="muted" id="poolVmidRange">Dev and prod share the same Proxmox cluster: their ranges must not overlap (dev 70000–79999, prod 80000–89999). Never inside the Terraform labs (10000–60999).</p>
