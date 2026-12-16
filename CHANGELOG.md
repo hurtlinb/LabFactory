@@ -2,6 +2,11 @@
 
 Les nouvelles fonctionnalités de LabFactory, par version. Les releases contenant uniquement des correctifs ou des ajustements ne sont pas affichées.
 
+## [3.3.0] — 2026-12-16
+
+- Pool Windows : durée de vie maximale des VMs prêtes, pour remplacer les VMs Windows Server d'évaluation avant qu'elles ne s'éteignent toutes les heures
+- Page du pool Windows : réglages regroupés avec une aide sous chaque champ, VMs prêtes par rapport à la cible, alerte pour les templates Windows Server
+
 ## [3.2.0] — 2026-12-14
 
 - Ajout d'un cache local pour les images DockerHub
