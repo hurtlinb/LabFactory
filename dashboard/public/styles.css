@@ -1969,3 +1969,8 @@ a { color: var(--brand); }
 .pool-templates-table td.inline-actions { white-space: nowrap; }
 .pool-timeline { margin-top: 1rem; }
 .pool-timeline ol { margin: 0.5rem 0 0; padding-left: 1.25rem; }
+.pool-count-short { color: var(--warning); font-weight: 600; }
+.pool-row-warning { font-size: 11px; font-weight: 500; color: var(--warning); }
+/* Row headers of the pool tables: names, not column labels. */
+.pool-page-table tbody th { font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--text); background: none; }
+.pool-page-table tbody th .muted { font-weight: 400; }

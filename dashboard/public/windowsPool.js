@@ -38,7 +38,8 @@ function status(message, kind = 'success', target = 'poolStatus') {
   const element = $(target) ?? $('poolStatus');
   if (!element) return;
   element.textContent = message;
-  element.className = `status-message ${kind}`;
+  element.className = 'status-message';
+  element.dataset.state = kind; // the CSS colors status messages by data-state (same as app.js)
   element.hidden = !message;
   if (message) element.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   if (message && kind === 'success') setTimeout(() => { if (element.textContent === message) element.hidden = true; }, 5000);
@@ -87,7 +88,14 @@ function askDialog({ title, message, confirmLabel, danger = false, field = null 
   });
 }
 
-// Explicit warnings: suspended pool, or enabled template that prepares nothing in advance.
+// Enabled Windows Server template whose ready VMs may outlive the 10 days an evaluation edition
+// has to activate online (stock VMs have no network: incident of 2026-12-16).
+const needsLifetimeLimit = t => t.config?.enabled && t.osType === 'windows-server' &&
+  !(overview.settings?.maxReadyAgeDays > 0 && overview.settings.maxReadyAgeDays < 10);
+const OS_LABELS = { 'windows-server': 'Windows Server', windows11: 'Windows 11' };
+
+// Explicit warnings: suspended pool, enabled template that prepares nothing in advance,
+// Windows Server template without a short enough ready VM lifetime.
 function renderWarnings() {
   const element = $('poolWarnings');
   if (!element) return;
@@ -97,6 +105,10 @@ function renderWarnings() {
   }
   for (const t of overview.templates.filter(item => item.config?.enabled && item.config.readyTarget === 0)) {
     warnings.push(`${t.name} is enabled with a ready reserve of 0: no VM is prepared in advance, labs will wait for a full preparation (about 7 minutes).`);
+  }
+  for (const t of overview.templates.filter(needsLifetimeLimit)) {
+    const limit = overview.settings?.maxReadyAgeDays;
+    warnings.push(`${t.name} is a Windows Server template and ready VMs are ${limit ? `kept up to ${limit} days` : 'kept with no time limit'}. If it is an evaluation edition, they shut down every hour after 10 days (no network, so no activation). Set "Ready VM lifetime" under 10 days.`);
   }
   if (overview.busyLabs > 0 && !overview.settings?.paused) {
     warnings.push(`Reserve refill on hold: ${overview.busyLabs} lab(s) being deployed, customized, started, stopped or destroyed. Missing VMs are recreated once they are done (labs waiting for the pool are still served).`);
@@ -143,15 +155,18 @@ function renderTemplates() {
   const rows = overview.templates.map(t => {
     const c = t.config;
     const counts = t.counts;
+    const os = OS_LABELS[t.osType] ?? 'Windows';
+    // Ready against the target in one cell; below the target only while enabled (stock being refilled).
+    const short = c?.enabled && counts.ready < c.readyTarget;
+    const ready = c ? `<span class="${short ? 'pool-count-short' : ''}">${counts.ready} / ${c.readyTarget}</span>` : String(counts.ready);
     return `<tr>
-      <th scope="row">${escapeHtml(t.name)}<br><span class="muted">Proxmox ${escapeHtml(c?.sourceTemplateVmid ?? t.proxmoxTemplateVmid)}</span></th>
-      <td>${templateState(t)}</td>
-      <td>${counts.ready}</td><td>${counts.preparing}</td><td>${counts.reserved}</td><td>${counts.assigned}</td>
+      <th scope="row">${escapeHtml(t.name)}<br><span class="muted">${os}, Proxmox ${escapeHtml(c?.sourceTemplateVmid ?? t.proxmoxTemplateVmid)}</span></th>
+      <td>${templateState(t)}${needsLifetimeLimit(t) ? '<br><span class="pool-row-warning">Lifetime limit needed</span>' : ''}</td>
+      <td>${ready}</td><td>${counts.preparing}</td><td>${counts.reserved}</td><td>${counts.assigned}</td>
       <td>${counts.quarantined ? `<strong>${counts.quarantined}</strong>` : 0}</td>
-      <td>${c ? c.readyTarget : '—'}</td>
     </tr>`;
   });
-  $('poolTemplatesBody').innerHTML = rows.join('') || '<tr><td colspan="8" class="muted">No Windows template.</td></tr>';
+  $('poolTemplatesBody').innerHTML = rows.join('') || '<tr><td colspan="7" class="muted">No Windows template.</td></tr>';
 }
 
 function renderRequests() {

@@ -64,7 +64,10 @@ test('pool page: admin navigation, counters, state and missing needs', async t =
   assert.ok(document.querySelector('nav [data-view="admin-windows-pool"][data-role-group="admin"], [data-view="admin-windows-pool"][data-role-group="admin"]'), 'admin-only entry');
   assert.equal(calls[0].url, '/api/windows-pool');
   const rows = [...page.querySelectorAll('#poolTemplatesBody tr')].map(tr => tr.textContent.replace(/\s+/g, ' '));
-  assert.match(rows[0], /Windows 2022 v2.*Enabled.*rev\. 1.*1.*1.*0.*3.*1.*2/);
+  const cells = [...page.querySelectorAll('#poolTemplatesBody tr:first-child > *')].map(cell => cell.textContent.trim());
+  assert.match(cells[0], /Windows 2022 v2\s*Windows Server, Proxmox 147/);
+  assert.deepEqual(cells.slice(2), ['1 / 2', '1', '0', '3', '1'], 'ready against target in one column');
+  assert.ok(page.querySelector('#poolTemplatesBody .pool-count-short'), 'enabled template below its target highlighted');
   assert.match(rows[1], /Disabled.*rev\. 2/);
   // Activation on the VM Models page (2026-11-21): neither qualification nor Enable/Disable here.
   assert.ok(!page.querySelector('[data-pool-action="qualify"], [data-pool-action="enable"], [data-pool-action="disable"]'));
@@ -133,6 +136,18 @@ test('pool page: visible errors next to the settings form, warnings', async t =>
   assert.match(warnings.textContent, /Windows 2022 v2 is enabled with a ready reserve of 0/);
   overview.settings.paused = false;
   overview.templates[0].config.readyTarget = 2;
+  assert.doesNotMatch(warnings.textContent, /Windows Server template/, 'lifetime 9 days: no warning');
+  // Windows Server template enabled without a lifetime under 10 days: warning + marker in its row (incident 2026-12-16).
+  for (const [limit, expected] of [[null, /kept with no time limit/], [10, /kept up to 10 days/]]) {
+    overview.settings.maxReadyAgeDays = limit;
+    await click(window, document.getElementById('poolRefreshButton'));
+    assert.match(warnings.textContent, /Windows 2022 v2 is a Windows Server template/);
+    assert.match(warnings.textContent, expected);
+    assert.match(page.querySelector('#poolTemplatesBody tr').textContent, /Lifetime limit needed/);
+    assert.doesNotMatch(warnings.textContent, /Windows 11 26H2 is/, 'never for Windows 11 or a disabled template');
+  }
+  overview.settings.maxReadyAgeDays = 9;
+  await click(window, document.getElementById('poolRefreshButton'));
   // Inconsistent settings: refused BEFORE sending, message next to the form.
   document.getElementById('poolStorage').value = '';
   const before = calls.length;

@@ -515,7 +515,7 @@
               </div>
               <button type="button" id="poolRefreshButton" class="btn btn-secondary">Refresh</button>
             </div>
-            <div id="poolWarnings" class="status-message warning" role="alert" hidden></div>
+            <div id="poolWarnings" class="status-message" data-state="warning" role="alert" hidden></div>
             <p class="muted">Windows VMs are prepared in advance (linked clones, network disconnected) and assigned to labs on deployment. Only enabled templates use the pool; the others are still cloned by Terraform.</p>
             <form id="poolSettingsForm" class="pool-settings-form">
               <fieldset class="pool-settings-group">
@@ -593,9 +593,9 @@
             <h3 id="poolTemplatesTitle">Windows templates</h3>
             <p class="muted">Enable/disable a template and set its number of ready VMs on the <a href="#/models">VM Templates</a> page. Lowering it destroys the surplus of ready VMs (beyond the demand of waiting labs); disabling destroys the prepared VMs. VMs already in labs are never affected. Changing the Proxmox VMID of a template replaces its prepared VMs (new revision).</p>
             <div class="table-wrap">
-              <table class="queue-table pool-templates-table">
-                <thead><tr><th scope="col">Template</th><th scope="col">State</th><th scope="col">Ready</th><th scope="col">Preparing</th><th scope="col">Reserved</th><th scope="col">In labs</th><th scope="col">Errors</th><th scope="col">Ready target</th></tr></thead>
-                <tbody id="poolTemplatesBody"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
+              <table class="queue-table pool-page-table pool-templates-table">
+                <thead><tr><th scope="col">Template</th><th scope="col">State</th><th scope="col">Ready / target</th><th scope="col">Preparing</th><th scope="col">Reserved</th><th scope="col">In labs</th><th scope="col">Errors</th></tr></thead>
+                <tbody id="poolTemplatesBody"><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
               </table>
             </div>
             <div id="poolTemplateStatus" class="status-message" role="status" aria-live="polite" hidden></div>
@@ -605,7 +605,7 @@
             <p class="eyebrow">Demand</p>
             <h3 id="poolRequestsTitle">Labs waiting for the pool</h3>
             <div class="table-wrap">
-              <table class="queue-table">
+              <table class="queue-table pool-page-table">
                 <thead><tr><th scope="col">Lab</th><th scope="col">Status</th><th scope="col">Reason</th><th scope="col">Missing VMs</th><th scope="col">Waiting since</th><th scope="col">Actions</th></tr></thead>
                 <tbody id="poolRequestsBody"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
               </table>
@@ -617,7 +617,7 @@
             <p class="eyebrow">Measurements</p>
             <h3 id="poolMetricsTitle">Durations (last 7 days)</h3>
             <div class="table-wrap">
-              <table class="queue-table">
+              <table class="queue-table pool-page-table">
                 <thead><tr><th scope="col">Phase</th><th scope="col">Samples</th><th scope="col">Median</th><th scope="col">90th percentile</th><th scope="col">Maximum</th></tr></thead>
                 <tbody id="poolMetricsBody"></tbody>
               </table>
@@ -629,7 +629,7 @@
             <h3 id="poolLimitsTitle">Operation limits</h3>
             <p class="muted">Shared by every worker replica. A slot held by a running Proxmox task stays counted until the task is confirmed finished.</p>
             <div class="table-wrap">
-              <table class="queue-table">
+              <table class="queue-table pool-page-table">
                 <thead><tr><th scope="col">Operation</th><th scope="col">Scope</th><th scope="col">Active</th><th scope="col">Ceiling</th><th scope="col">Actions</th></tr></thead>
                 <tbody id="poolLimitsBody"></tbody>
               </table>
@@ -642,7 +642,7 @@
             <h3 id="poolQuarantineTitle">Quarantined VMs</h3>
             <p class="muted">A quarantined VM is kept for diagnosis and never returned to the pool. Destroying it frees its capacity.</p>
             <div class="table-wrap">
-              <table class="queue-table">
+              <table class="queue-table pool-page-table">
                 <thead><tr><th scope="col">VMID</th><th scope="col">Error</th><th scope="col">Details</th><th scope="col">Since</th><th scope="col">Actions</th></tr></thead>
                 <tbody id="poolQuarantineBody"></tbody>
               </table>
