@@ -215,7 +215,7 @@ function renderQuarantine() {
       <td>${formatSince(q.since)}</td>
       <td class="inline-actions">
         <button type="button" class="btn btn-ghost" data-pool-action="timeline" data-vm="${escapeHtml(q.id)}">Timeline</button>
-        <button type="button" class="btn btn-danger" data-pool-action="destroy-vm" data-vm="${escapeHtml(q.id)}" data-vmid="${q.vmid}">Destroy</button>
+        <button type="button" class="btn btn-danger" data-pool-action="destroy-vm" data-vm="${escapeHtml(q.id)}" data-vmid="${q.vmid}">Delete</button>
       </td>
     </tr>`).join('') || '<tr><td colspan="5" class="muted">No quarantined VM.</td></tr>';
 }
@@ -309,11 +309,11 @@ function bind() {
     }
     if (action === 'destroy-vm') {
       if (await askDialog({
-        title: `Destroy VM ${vmid}?`,
+        title: `Delete VM ${vmid}?`,
         message: 'This quarantined VM and its diagnosis data will be permanently deleted.',
-        confirmLabel: 'Destroy VM', danger: true
+        confirmLabel: 'Delete VM', danger: true
       }) === null) return;
-      return void act(() => api(`/api/windows-pool/vms/${encodeURIComponent(vm)}/destroy`, { method: 'POST' }), `VM ${vmid} will be destroyed by the pool worker.`, 'poolQuarantineStatus');
+      return void act(() => api(`/api/windows-pool/vms/${encodeURIComponent(vm)}/destroy`, { method: 'POST' }), `VM ${vmid} will be deleted by the pool worker.`, 'poolQuarantineStatus');
     }
     if (action === 'timeline') {
       return void api(`/api/windows-pool/vms/${encodeURIComponent(vm)}/timeline`).then(timeline => {

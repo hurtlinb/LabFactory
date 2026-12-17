@@ -27,7 +27,7 @@ Destructive operations show contextual confirmations. **Clear finished job histo
 
 UI regression tests (Node 24+): `node --test tests/dashboardUx.test.js tests/dashboardUx.api.test.js tests/ansibleTasks.ui.test.js tests/vmBulkActions.test.cjs tests/fileStoragePanel.test.cjs`. DOM and mocked API tests do not replace browser or live infrastructure validation.
 
-Blueprints can use one shared guest password or generate a different password for each workstation when a lab is deployed. Deployment details include a `Download VM CSV` action with the workstation, VM, IP, username, and password information for mail merge workflows.
+Blueprints can use one shared guest password or generate a different password for each workstation when a lab is deployed. Deployment details include a `Export VM CSV` action with the workstation, VM, IP, username, and password information for mail merge workflows.
 
 ## Authentication
 The dashboard can be protected with OpenID Connect through Keycloak.

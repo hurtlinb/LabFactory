@@ -69,6 +69,19 @@ function uiIcon(name) {
   return `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${UI_ICONS[name] || UI_ICONS.warning}</svg>`;
 }
 
+// The lists are re-rendered by the 5 s refresh. Their markup is replaced only when it
+// changed: otherwise the focus, a hovered button or a click in progress would be lost every
+// 5 s. Returns true when the container was rewritten (its buttons must then be bound again).
+// The first child is remembered too, so content written by other code is never kept by mistake.
+const renderedHtml = new WeakMap();
+function setHtmlIfChanged(container, html) {
+  const previous = renderedHtml.get(container);
+  if (previous && previous.html === html && previous.firstChild === container.firstChild) return false;
+  container.innerHTML = html;
+  renderedHtml.set(container, { html, firstChild: container.firstChild });
+  return true;
+}
+
 const state = {
   // "Probably forgotten" threshold of running labs (Maintenance page).
   labUsageSettings: { forgottenAfterDays: 1 },
@@ -572,28 +585,30 @@ function syncCurrentBlueprintLockStateFromSummaries() {
   }
 }
 
+// Called on every periodic refresh: the options are only rebuilt when they changed, so an
+// open drop-down of the "Deploy a lab" dialog is not closed under the user.
 function renderDeploymentSelectors() {
   if (deploymentBlueprintSelect) {
     const selected = deploymentBlueprintSelect.value;
-    deploymentBlueprintSelect.innerHTML =
+    const changed = setHtmlIfChanged(deploymentBlueprintSelect,
       '<option value="">Select a blueprint</option>' +
       state.blueprints
         .map(
           blueprint =>
             `<option value="${blueprint.id}">${blueprint.course ? `${escapeHtml(String(blueprint.course.courseNumber))} · ` : ''}${escapeHtml(blueprint.name)}</option>`
         )
-        .join('');
-    deploymentBlueprintSelect.value = selected;
+        .join(''));
+    if (changed) deploymentBlueprintSelect.value = selected;
   }
 
   if (deploymentClassroomSelect) {
     const selected = deploymentClassroomSelect.value;
-    deploymentClassroomSelect.innerHTML =
+    const changed = setHtmlIfChanged(deploymentClassroomSelect,
       '<option value="">Select a classroom</option>' +
       state.classrooms
         .map(classroom => `<option value="${classroom.id}">${escapeHtml(classroom.name)}</option>`)
-        .join('');
-    deploymentClassroomSelect.value = selected;
+        .join(''));
+    if (changed) deploymentClassroomSelect.value = selected;
     updateDeploymentEstimate();
   }
 }
@@ -921,13 +936,13 @@ function renderModelList() {
 function renderClassrooms() {
   if (!classroomList) return;
   if (!state.classrooms.length) {
-    classroomList.innerHTML = '<p class="placeholder">No classrooms yet. Add the rooms where labs are deployed.</p>';
+    setHtmlIfChanged(classroomList, '<p class="placeholder">No classrooms yet. Add the rooms where labs are deployed.</p>');
     renderDeploymentSelectors();
     return;
   }
 
   // Tiles in the Modules / VM Templates style: header, network summary, details, footer.
-  classroomList.innerHTML = state.classrooms
+  const html = state.classrooms
     .filter(classroom => matchesSearch(filterValue('classroomSearch'), classroom.name, String(classroom.startingVlan),
       classroom.startingSubnet, classroom.networkGateway, classroom.vlans.map(String)))
     .map(classroom => {
@@ -965,7 +980,10 @@ function renderClassrooms() {
     })
     .join('');
 
-  if (!classroomList.children.length) classroomList.innerHTML = '<p class="placeholder">No classrooms match your search.</p>';
+  if (!setHtmlIfChanged(classroomList, html || '<p class="placeholder">No classrooms match your search.</p>')) {
+    renderDeploymentSelectors();
+    return;
+  }
 
   classroomList.querySelectorAll('.edit-classroom-button').forEach(button => button.addEventListener('click', () => {
     const classroom = state.classrooms.find(item => item.id === button.dataset.classroomId);
@@ -1387,17 +1405,17 @@ function renderLifecycleLabs() {
   syncLabVisibilityToggle();
 
   if (!state.deployments.length) {
-    lifecycleList.innerHTML = '<p class="placeholder">No labs yet. Create a lab from a blueprint and a classroom.</p>';
+    setHtmlIfChanged(lifecycleList, '<p class="placeholder">No labs yet. Create a lab from a blueprint and a classroom.</p>');
     return;
   }
 
   const visibleDeployments = getVisibleLifecycleDeployments();
   if (!visibleDeployments.length) {
-    lifecycleList.innerHTML = '<p class="placeholder">No labs match the current filter.</p>';
+    setHtmlIfChanged(lifecycleList, '<p class="placeholder">No labs match the current filter.</p>');
     return;
   }
 
-  lifecycleList.innerHTML = visibleDeployments
+  const html = visibleDeployments
     .map(deployment => {
       const actions = resolveLifecycleActions(deployment.status, deployment.hasExistingVms);
       const canManage = canManageDeployment(deployment);
@@ -1458,6 +1476,7 @@ function renderLifecycleLabs() {
     })
     .join('');
 
+  if (!setHtmlIfChanged(lifecycleList, html)) return;
   bindLifecycleActions(lifecycleList);
 
   lifecycleList.querySelectorAll('.change-owner-button').forEach(button => {
@@ -1619,11 +1638,12 @@ function renderDashboard() {
 
   // Classrooms overview
   const classroomsGrid = elById('dashClassroomsGrid');
+  let changed = false;
   if (classroomsGrid) {
     if (!state.classrooms.length) {
-      classroomsGrid.innerHTML = '<p class="placeholder">No classrooms yet.</p>';
+      changed = setHtmlIfChanged(classroomsGrid, '<p class="placeholder">No classrooms yet.</p>');
     } else {
-      classroomsGrid.innerHTML = state.classrooms.map(classroom => {
+      changed = setHtmlIfChanged(classroomsGrid, state.classrooms.map(classroom => {
         const labs = dashboardDeployments.filter(d => d.classroom.id === classroom.id);
         const labsHtml = labs.length
           ? labs.map(d => {
@@ -1663,10 +1683,10 @@ function renderDashboard() {
             </div>
             <div class="dash-classroom-labs">${labsHtml}</div>
           </div>`;
-      }).join('');
+      }).join(''));
     }
   }
-  if (classroomsGrid) {
+  if (changed) {
     bindLifecycleActions(classroomsGrid);
     classroomsGrid.querySelectorAll('.dash-classroom-deploy').forEach(button => {
       button.addEventListener('click', async () => {
@@ -2051,7 +2071,7 @@ function renderDeploymentVmDetails(payload) {
   const availableVmids = new Set(vms.map(vm => String(vm.vmid)));
   selection.selected = new Set([...selection.selected].filter(vmid => availableVmids.has(vmid)));
   if (!vms.length) {
-    deploymentVmDetailsList.innerHTML = '<p class="placeholder">No VMs found for this deployment.</p>';
+    deploymentVmDetailsList.innerHTML = '<p class="placeholder">No VMs found for this lab.</p>';
     return;
   }
 
@@ -2071,7 +2091,7 @@ function renderDeploymentVmDetails(payload) {
   const canPauseUpdates = ['running', 'mixed', 'deployed'].includes(deployment.status);
 
   deploymentVmDetailsList.innerHTML = `
-    <div class="deployment-details-summary" aria-label="Deployment summary">
+    <div class="deployment-details-summary" aria-label="Lab summary">
       <span><strong>${orderedWorkstations.length}</strong> workplace${orderedWorkstations.length !== 1 ? 's' : ''}</span>
       <span><strong>${vms.filter(vm => vm.guestReady || vm.state === 'ready').length} / ${vms.length}</strong> VMs ready</span>
       <span><strong>${vms.filter(vm => vm.proxmoxStatus === 'running').length}</strong> running</span>
@@ -2221,11 +2241,11 @@ async function openDeploymentDetails(deploymentId) {
   if (downloadDeploymentCsvButton) {
     downloadDeploymentCsvButton.href = `/api/lifecycle/deployments/${encodeURIComponent(deploymentId)}/vms.csv`;
   }
-  deploymentDetailsTitle.textContent = 'Deployment';
+  deploymentDetailsTitle.textContent = 'Lab';
   const labNumber = state.deployments.find(d => d.id === deploymentId)?.deploymentNumber;
   const breadcrumbCurrent = document.getElementById('deploymentDetailsBreadcrumbCurrent');
   if (breadcrumbCurrent) breadcrumbCurrent.textContent = labNumber != null ? `Lab #${labNumber}` : 'Lab';
-  deploymentVmDetailsList.innerHTML = '<p class="placeholder">Loading deployment VMs…</p>';
+  deploymentVmDetailsList.innerHTML = '<p class="placeholder">Loading lab VMs…</p>';
   deploymentDetailsStatus.hidden = true;
   if (!deploymentDetailsDialog.open) deploymentDetailsDialog.showModal();
   deploymentDetailsTitle.focus();
@@ -2257,7 +2277,7 @@ async function refreshOpenDeploymentDetails({ replaceOnError = false } = {}) {
     deploymentDetailsStatus.hidden = true;
   } catch (error) {
     if (replaceOnError) {
-      deploymentVmDetailsList.innerHTML = '<p class="placeholder">Unable to load deployment VMs.</p>';
+      deploymentVmDetailsList.innerHTML = '<p class="placeholder">Unable to load lab VMs.</p>';
     }
     showMessage(deploymentDetailsStatus, error.message, 'danger', 5000);
   }
@@ -2330,7 +2350,7 @@ function updateVm(vmId, mutator) {
 
 function addVmFromTemplate(templateId) {
   if (isCurrentBlueprintLocked()) {
-    showMessage(globalStatus, 'Blueprint is locked because it is used by an existing deployment', 'danger');
+    showMessage(globalStatus, 'Blueprint is locked because it is used by an existing lab', 'danger');
     return;
   }
 
@@ -3186,7 +3206,7 @@ async function saveBlueprint() {
   savingBlueprint = true;
   try {
   if (isCurrentBlueprintLocked()) {
-    throw new Error('Blueprint is locked because it is used by an existing deployment');
+    throw new Error('Blueprint is locked because it is used by an existing lab');
   }
 
   state.currentBlueprint.name = blueprintNameInput.value.trim();
@@ -3505,11 +3525,11 @@ async function loadTerraformSettings() {
 
 function renderWorkers(workers) {
   if (!workers.length) {
-    workersContainer.innerHTML = '<p class="placeholder">No workers detected.</p>';
+    setHtmlIfChanged(workersContainer, '<p class="placeholder">No workers detected.</p>');
     return;
   }
 
-  workersContainer.innerHTML = workers
+  const html = workers
     .map(worker => {
       const action = worker.status === 'running' ? 'pause' : 'resume';
       const lastBeat = worker.lastHeartbeat ? new Date(worker.lastHeartbeat).toLocaleTimeString() : 'n/a';
@@ -3531,6 +3551,7 @@ function renderWorkers(workers) {
     })
     .join('');
 
+  if (!setHtmlIfChanged(workersContainer, html)) return;
   workersContainer.querySelectorAll('.worker-toggle').forEach(button => {
     button.addEventListener('click', async () => {
       button.disabled = true;
@@ -3556,7 +3577,7 @@ function renderWorkers(workers) {
 async function refreshQueues() {
   try {
     const queues = await fetchJson('/api/queues');
-    queueTableBody.innerHTML = queues
+    setHtmlIfChanged(queueTableBody, queues
       .map(
         queue => `
           <tr>
@@ -3569,9 +3590,9 @@ async function refreshQueues() {
           </tr>
         `
       )
-      .join('');
+      .join(''));
   } catch {
-    queueTableBody.innerHTML = '<tr><td colspan="6">Unable to load queues.</td></tr>';
+    setHtmlIfChanged(queueTableBody, '<tr><td colspan="6">Unable to load queues.</td></tr>');
   }
 }
 
@@ -3599,16 +3620,20 @@ function formatAssociatedLab(job) {
   return `#${job.deploymentNumber} ${label}`;
 }
 
+// Latest list of /api/jobs: the "View details" buttons read it, as they are not re-bound
+// when the table markup did not change.
+let latestJobs = [];
 async function refreshJobs() {
   if (!jobsTableBody) return;
   try {
     const jobs = await fetchJson('/api/jobs');
+    latestJobs = jobs;
     if (!jobs.length) {
-      jobsTableBody.innerHTML = '<tr><td colspan="8">No jobs yet.</td></tr>';
+      setHtmlIfChanged(jobsTableBody, '<tr><td colspan="8">No jobs yet.</td></tr>');
       return;
     }
 
-    jobsTableBody.innerHTML = jobs
+    const html = jobs
       .filter(job => matchesSearch(filterValue('jobSearch'), job.id, job.associatedLab, job.failedReason) && (!filterValue('jobStatusFilter') || job.state === filterValue('jobStatusFilter')) && (!filterValue('jobActionFilter') || job.action === filterValue('jobActionFilter')))
       .map(
         job => `
@@ -3625,9 +3650,9 @@ async function refreshJobs() {
         `
       )
       .join('');
-    if (!jobsTableBody.children.length) jobsTableBody.innerHTML = '<tr><td colspan="8">No jobs match these filters.</td></tr>';
+    if (!setHtmlIfChanged(jobsTableBody, html || '<tr><td colspan="8">No jobs match these filters.</td></tr>')) return;
     jobsTableBody.querySelectorAll('.job-details').forEach(button => button.addEventListener('click', () => {
-      const job = jobs.find(j => j.id === button.dataset.jobId && j.queue === button.dataset.queue);
+      const job = latestJobs.find(j => j.id === button.dataset.jobId && j.queue === button.dataset.queue);
       const dialog = document.createElement('dialog'); dialog.className = 'modal-dialog job-dialog'; dialog.setAttribute('aria-label', 'Job details');
       const card = document.createElement('div'); card.className = 'modal-card';
       const heading = document.createElement('h2'); heading.textContent = 'Job #' + job.id + ' · ' + job.state;
@@ -3637,7 +3662,7 @@ async function refreshJobs() {
       card.append(heading, output, copy, close); dialog.append(card); document.body.append(dialog); dialog.addEventListener('close', () => dialog.remove()); dialog.showModal();
     }));
   } catch {
-    jobsTableBody.innerHTML = '<tr><td colspan="8">Unable to load jobs.</td></tr>';
+    setHtmlIfChanged(jobsTableBody, '<tr><td colspan="8">Unable to load jobs.</td></tr>');
   }
 }
 
@@ -3646,7 +3671,7 @@ async function refreshWorkers() {
     const workers = await fetchJson('/api/workers');
     renderWorkers(workers);
   } catch {
-    workersContainer.innerHTML = '<p class="placeholder">Unable to load workers.</p>';
+    setHtmlIfChanged(workersContainer, '<p class="placeholder">Unable to load workers.</p>');
   }
 }
 
@@ -4521,7 +4546,9 @@ async function bootstrap() {
   initUx();
   await readRoute();
 
-  setInterval(() => {
+  // No refresh while the tab is hidden; an immediate one when it becomes visible again.
+  const refreshLive = () => {
+    if (document.hidden) return;
     refreshLifecycleLabs().catch(error => showMessage(globalStatus, error.message, 'danger'));
     refreshOpenDeploymentDetails();
     if (state.isAdmin) {
@@ -4529,11 +4556,17 @@ async function bootstrap() {
       refreshJobs();
       refreshWorkers();
     }
-  }, 5000);
-  setInterval(() => {
+  };
+  const refreshStatuses = () => {
+    if (document.hidden) return;
     loadConnectionStatuses();
     loadSiteAnnouncement();
-  }, 30000);
+  };
+  setInterval(refreshLive, 5000);
+  setInterval(refreshStatuses, 30000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { refreshLive(); refreshStatuses(); }
+  });
 }
 
 bootstrap().catch(error => {
