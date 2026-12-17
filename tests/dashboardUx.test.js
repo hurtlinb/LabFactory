@@ -110,6 +110,33 @@ test('failed labs with existing VMs expose Refresh and hide Deploy', async t => 
   assert.match(document.querySelector('.deployment-card').textContent, /Partially started/);
 });
 
+test('periodic refresh keeps unchanged lab lists, their focus and a single click handler', async t => {
+  const { api, document, requests } = setup(t); await api.bootstrap();
+  api.state.classrooms = [{ id: 'room', name: 'A203', workstationCount: 2, vlans: [200, 201], subnetOctets: [200, 201], startingVlan: 200,
+    startingSubnet: '10.0.200.0', networkGateway: '10.0.200.1', networkVlanMask: '/24', updatedAt: new Date().toISOString() }];
+  api.state.deployments = [{ id: 'lab', deploymentNumber: 7, status: 'running', totalVmCount: 2, blueprint: { id: 'bp', name: 'Network lab' }, classroom: { id: 'room', name: 'A203' } }];
+  for (const render of [api.renderLifecycleLabs, api.renderDashboard, api.renderClassrooms]) render();
+  const labStop = document.querySelector('#lifecycleList [data-action="stop"]');
+  const dashStop = document.querySelector('#dashClassroomsGrid [data-action="stop"]');
+  const editClassroom = document.querySelector('#classroomList .edit-classroom-button');
+  dashStop.focus();
+  for (const render of [api.renderLifecycleLabs, api.renderDashboard, api.renderClassrooms]) render();
+  assert.equal(document.querySelector('#lifecycleList [data-action="stop"]'), labStop, 'unchanged lab card is kept');
+  assert.equal(document.querySelector('#dashClassroomsGrid [data-action="stop"]'), dashStop, 'unchanged dashboard row is kept');
+  assert.equal(document.querySelector('#classroomList .edit-classroom-button'), editClassroom, 'unchanged classroom tile is kept');
+  assert.equal(document.activeElement, dashStop, 'focus survives the refresh');
+
+  labStop.click(); await tick();
+  assert.equal(document.querySelectorAll('.confirmation-dialog').length, 1, 'one click handler, not one per refresh');
+  document.querySelector('.confirmation-dialog').close('cancel'); await tick();
+  assert(!requests.some(request => request.url.endsWith('/stop')));
+
+  api.state.deployments[0].status = 'stopped';
+  api.renderLifecycleLabs();
+  assert.notEqual(document.querySelector('#lifecycleList .deployment-card'), labStop.closest('.deployment-card'));
+  assert(document.querySelector('#lifecycleList [data-action="start"]'), 'a changed lab is rendered again');
+});
+
 test('destructive lab action waits for confirmation and cancellation sends no request', async t => {
   const { api, document, requests } = setup(t);
   await api.bootstrap();

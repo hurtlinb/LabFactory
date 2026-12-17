@@ -95,7 +95,7 @@ test('pool page: actions call the right API', async t => {
   assert.deepEqual(calls.find(c => c.url === '/api/windows-pool/limits').body, { category: 'clone', scope: 'cluster', maxActive: 3 });
   await click(window, page.querySelector('[data-pool-action="destroy-vm"]'));
   assert.equal(calls.find(c => c.url.endsWith('/destroy')).url, '/api/windows-pool/vms/q1/destroy');
-  assert.deepEqual(calls.dialogs, ['Cancel deployment?', 'Change operation limit', 'Destroy VM 70007?']);
+  assert.deepEqual(calls.dialogs, ['Cancel deployment?', 'Change operation limit', 'Delete VM 70007?']);
   assert.equal(document.querySelector('.confirmation-dialog'), null, 'dialogs are removed once answered');
   // No configuration per template any more (migration 037): placement is in the global settings.
   assert.equal(page.querySelector('[data-pool-action="configure"], #poolTemplateForm'), null);
