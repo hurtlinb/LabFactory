@@ -2,6 +2,12 @@
 
 Les nouvelles fonctionnalités de LabFactory, par version. Les releases contenant uniquement des correctifs ou des ajustements ne sont pas affichées.
 
+## [3.3.1] — 2026-12-17
+
+- Éditeur de blueprint : téléverser un fichier n’enregistre plus le blueprint, le fichier est joint à la VM au prochain enregistrement
+- Labs : un lab qui vient d’être déployé s’affiche « Running », filtre de statut simplifié
+- Listes stables pendant le rafraîchissement automatique, textes secondaires plus lisibles
+
 ## [3.3.0] — 2026-12-16
 
 - Pool Windows : durée de vie maximale des VMs prêtes, pour remplacer les VMs Windows Server d'évaluation avant qu'elles ne s'éteignent toutes les heures
