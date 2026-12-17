@@ -5,7 +5,7 @@
   --surface-hover: #f1f3f9;
   --text: #14213b;
   --text-secondary: #526079;
-  --muted: #69778e;
+  --muted: #5b677c; /* at least 4.5:1 on every surface, the grey --bg included */
   --line: #e8ebf2;
   --line-strong: #cfd5e1;
   --brand: #5145ef;

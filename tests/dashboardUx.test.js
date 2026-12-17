@@ -56,7 +56,13 @@ function setup(t) {
 
 test('network preview and status labels describe real operations', () => {
   assert.equal(helpers.labStatusLabel('mixed'), 'Partially started');
-  assert.equal(helpers.labStatusLabel('deployed'), 'Ready');
+  assert.equal(helpers.labStatusLabel('deployed'), 'Running', 'just deployed: the VMs are started');
+  assert(helpers.labStatusInFilterGroup('deployed', 'running'));
+  assert(helpers.labStatusInFilterGroup('waiting_for_pool', 'busy'));
+  assert(helpers.labStatusInFilterGroup('destroyed', 'idle'));
+  assert(helpers.labStatusInFilterGroup(undefined, 'idle'), 'no status yet: not deployed');
+  assert(!helpers.labStatusInFilterGroup('stopped', 'running'));
+  assert(!helpers.labStatusInFilterGroup('running', 'unknown-group'));
   assert.deepEqual(helpers.classroomPreview({ workstationCount: 2, startingVlan: 200, startingSubnet: '10.0.200.0', networkGateway: '10.0.200.1' })[1],
     { workstation: 2, vlan: 201, subnet: '10.0.201.0/24', gateway: '10.0.201.1' });
   assert.equal(helpers.classroomPreview({ workstationCount: 20, startingVlan: 200, startingSubnet: '10.0.250.0', networkGateway: '10.0.250.1' }), null);
@@ -361,6 +367,9 @@ test('lab usage: forgotten running labs are flagged on cards and dashboard, filt
   assert.match(card('off').querySelector('.lab-usage').textContent, /Last used 2 days ago/);
   assert.equal(card('off').querySelector('.lab-usage-forgotten'), null);
   const filter = document.getElementById('labStatusFilter');
+  assert.deepEqual([...filter.options].map(o => o.value), ['', 'running', 'mixed', 'stopped', 'busy', 'failed', 'idle', 'forgotten']);
+  filter.value = 'stopped'; filter.dispatchEvent(new w.Event('input'));
+  assert.deepEqual([...document.querySelectorAll('.deployment-card')].map(c => c.dataset.deploymentId), ['off']);
   filter.value = 'forgotten'; filter.dispatchEvent(new w.Event('input'));
   assert.deepEqual([...document.querySelectorAll('.deployment-card')].map(c => c.dataset.deploymentId), ['old']);
   api.renderDashboard();
