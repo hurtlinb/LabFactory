@@ -1,4 +1,4 @@
-import { labStatusLabel, deploymentStatusLabel, deploymentProgressText, labUsageInfo, blueprintFingerprint, matchesSearch, classroomPreview } from './ux.js';
+import { labStatusLabel, labStatusInFilterGroup, deploymentStatusLabel, deploymentProgressText, labUsageInfo, blueprintFingerprint, matchesSearch, classroomPreview } from './ux.js';
 
 const UI_ICONS = {
   "copy": '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
@@ -1302,7 +1302,7 @@ function renderLifecycleSteps(status) {
     waiting_for_pool: { cls: 'op-busy', icon: '↻' },
     deploying:   { cls: 'op-busy',    icon: '↻' },
     customizing: { cls: 'op-busy',    icon: '↻' },
-    deployed:    { cls: 'op-stopped', icon: '▶' },
+    deployed:    { cls: 'op-running', icon: '▶' },
     starting:    { cls: 'op-busy',    icon: '↻' },
     running:     { cls: 'op-running', icon: '▶' },
     mixed:       { cls: 'op-warning', icon: '▶' },
@@ -1396,7 +1396,7 @@ function syncLabVisibilityToggle() {
 function getVisibleLifecycleDeployments() {
   return state.deployments.filter(d => (!state.showOnlyMyLabs || isDeploymentOwnedByCurrentUser(d)) &&
     matchesSearch(filterValue('labSearch'), d.blueprint.name, d.blueprint.course?.courseNumber, d.classroom.name, d.teacherEmail, d.deploymentNumber) &&
-    (!filterValue('labStatusFilter') || (filterValue('labStatusFilter') === 'forgotten' ? isLabProbablyForgotten(d) : d.status === filterValue('labStatusFilter'))) &&
+    (!filterValue('labStatusFilter') || (filterValue('labStatusFilter') === 'forgotten' ? isLabProbablyForgotten(d) : labStatusInFilterGroup(d.status, filterValue('labStatusFilter')))) &&
     (!filterValue('labClassroomFilter') || d.classroom.id === filterValue('labClassroomFilter')));
 }
 

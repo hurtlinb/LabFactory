@@ -1,6 +1,8 @@
+// "deployed" is the status right after a successful deployment: the VMs are started, the lab
+// offers "Stop lab" exactly like "running". Users see no difference, hence the same label.
 export const labStatusLabels = {
   idle: 'Not deployed', queued: 'Queued', deploying: 'Creating VMs',
-  customizing: 'Configuring VMs', deployed: 'Ready', running: 'Running',
+  customizing: 'Configuring VMs', deployed: 'Running', running: 'Running',
   mixed: 'Partially started', starting: 'Starting', stopping: 'Stopping',
   stopped: 'Stopped', destroying: 'Deleting VMs', destroyed: 'VMs deleted', failed: 'Failed',
   waiting_for_pool: 'Waiting for the Windows pool'
@@ -8,6 +10,21 @@ export const labStatusLabels = {
 
 export function labStatusLabel(status) {
   return labStatusLabels[status] || status || 'Unknown';
+}
+
+// Groups of the status filter of the Labs page: what the user can do with the lab, rather than
+// every internal status. "forgotten" is not a status: it is checked with labUsageInfo().
+export const labStatusFilterGroups = Object.freeze({
+  running: ['running', 'deployed'],
+  mixed: ['mixed'],
+  stopped: ['stopped'],
+  busy: ['queued', 'waiting_for_pool', 'deploying', 'customizing', 'starting', 'stopping', 'destroying'],
+  failed: ['failed'],
+  idle: ['idle', 'destroyed']
+});
+
+export function labStatusInFilterGroup(status, group) {
+  return Boolean(labStatusFilterGroups[group]?.includes(status || 'idle'));
 }
 
 // Lab using the Windows pool: during the transfers, "Transferring from pool" (the VMs are
