@@ -201,3 +201,47 @@ test('disk-full and quota failures clean partial files and keep HTTP errors read
     }
   }
 });
+
+test('staged uploads: attached by the save of their owner only, kept on a failed save, expired after a day', async () => {
+  const { stageBlueprintFile, stagingOwnerKey, stagingDirectory, removePromotedFiles, cleanupStagedBlueprintFiles, STAGED_FILE_MAX_AGE_MS } = await import('../lib/blueprintFiles.js');
+  const owner = stagingOwnerKey({ email: 'Teacher@Example.test' });
+  assert.equal(owner, stagingOwnerKey({ email: 'teacher@example.test' }), 'email case does not matter');
+  const other = stagingOwnerKey({ email: 'other@example.test' });
+  const staged = await stageBlueprintFile(Readable.from([Buffer.from('lab file')]), owner, { name: 'setup.sh', directory: '/opt/lab' });
+  assert.deepEqual({ name: staged.name, size: staged.size, directory: staged.directory }, { name: 'setup.sh', size: 8, directory: '/opt/lab' });
+  const stagedFile = path.join(stagingDirectory(), owner, staged.id);
+  assert.equal(await fs.readFile(stagedFile, 'utf8'), 'lab file');
+  await assert.rejects(stageBlueprintFile(Readable.from([]), owner, { name: '../bad', directory: '/opt/lab' }), /filename/);
+  await assert.rejects(stageBlueprintFile(Readable.from([]), '../escape', { name: 'a.txt', directory: '/opt/lab' }), /owner/);
+
+  const db = { query: async () => ({ rows: [], rowCount: 0 }) };
+  const blueprintId = randomUUID();
+  await assert.rejects(persistFileUpload(db, blueprintId, staged, 'ubuntu', { stagingOwner: other }), /no longer available/, 'another user cannot attach the upload');
+  await assert.rejects(persistFileUpload(db, blueprintId, { ...staged, name: 'renamed.sh' }, 'ubuntu', { stagingOwner: owner }), /does not belong/);
+  await assert.rejects(persistFileUpload(db, blueprintId, staged, 'ubuntu'), /does not belong/, 'no staging owner, no staged file');
+
+  const promoted = [];
+  const saved = await persistFileUpload(db, blueprintId, { ...staged, size: 999, directory: '/srv/lab' }, 'ubuntu', { stagingOwner: owner, promoted });
+  assert.deepEqual(saved, { id: staged.id, name: 'setup.sh', size: 8, directory: '/srv/lab' }, 'size comes from the server, not the payload');
+  assert.equal(await fs.readFile(path.join(blueprintFileDirectory(blueprintId), staged.id), 'utf8'), 'lab file');
+  assert.deepEqual(promoted, [stagedFile]);
+  await fs.access(stagedFile); // Until the commit, a failed save keeps the upload.
+  await persistFileUpload(db, blueprintId, staged, 'ubuntu', { stagingOwner: owner, promoted });
+  assert.deepEqual(promoted, [stagedFile], 'the same file referenced twice is promoted once');
+  await removePromotedFiles(promoted);
+  await assert.rejects(fs.access(stagedFile), { code: 'ENOENT' });
+  await assert.rejects(fs.access(stagedFile + '.json'), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(path.join(blueprintFileDirectory(blueprintId), staged.id), 'utf8'), 'lab file', 'the blueprint keeps its copy');
+
+  const recent = await stageBlueprintFile(Readable.from([Buffer.from('recent')]), other, { name: 'recent.txt', directory: '/opt' });
+  const old = await stageBlueprintFile(Readable.from([Buffer.from('old')]), other, { name: 'old.txt', directory: '/opt' });
+  const oldTime = new Date(Date.now() - STAGED_FILE_MAX_AGE_MS - 60000);
+  for (const suffix of ['', '.json']) await fs.utimes(path.join(stagingDirectory(), other, old.id + suffix), oldTime, oldTime);
+  await cleanupStagedBlueprintFiles();
+  assert.deepEqual((await fs.readdir(path.join(stagingDirectory(), other))).sort(), [recent.id, recent.id + '.json'].sort());
+  await cleanupStagedBlueprintFiles({ now: Date.now() + STAGED_FILE_MAX_AGE_MS + 60000 });
+  await assert.rejects(fs.access(path.join(stagingDirectory(), other)), { code: 'ENOENT' }, 'empty owner directories are removed');
+
+  const storage = await getBlueprintFileStorage({ query: async () => ({ rows: [] }) });
+  assert(storage.files.every(file => file.blueprintId !== 'staging'), 'the staging area is not listed as a blueprint');
+});

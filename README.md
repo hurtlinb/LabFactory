@@ -566,7 +566,7 @@ Tests: `node --test tests/ansibleTasks.test.js tests/ansibleTasks.ui.test.js tes
 
 ### Upload File customization
 
-Drag **Upload File** onto a Windows or Linux VM, choose a file and an absolute destination directory (for example `C:\LabFiles` or `/opt/lab/files`). **Save and upload** saves the blueprint and streams the file to application storage with upload progress. The lab guest password must be set. Add the customization again to attach another file to the same VM. Each file has its own destination, edit button and remove button. Existing single-file configurations remain supported. Removing the customization takes effect when the blueprint is saved.
+Drag **Upload File** onto a Windows or Linux VM, choose a file and an absolute destination directory (for example `C:\LabFiles` or `/opt/lab/files`). **Upload** streams the file to application storage with upload progress, without saving the blueprint: like any other change, the file is attached to the VM by **Save blueprint**, and discarded with the other unsaved changes. Until then it waits in a staging area of the user who uploaded it (`staging/` under the file storage); a staged file never saved is removed after 24 hours, and saving later asks to upload it again. The lab guest password must be set when the blueprint is saved. Add the customization again to attach another file to the same VM. Each file has its own destination, edit button and remove button. Existing single-file configurations remain supported. Removing the customization takes effect when the blueprint is saved.
 
 Ansible creates the destination directory, including missing parents, then copies the file with its original name. An existing file at that destination is replaced. Linux files are owned by the privileged Ansible user and use mode `0644`. On Linux, files are copied after the final reboot of the customization, because Ubuntu empties `/tmp` at boot; they are therefore present when the Ansible task blocks run.
 
@@ -578,7 +578,7 @@ Uploads with a known size are checked against available storage before writing. 
 
 Administrators can inspect **Maintenance > Uploaded files** to see each stored file, its linked blueprint and actual size, plus total file size, available space and storage volume capacity. The list loads when opening Maintenance and can be refreshed manually. Shared references are counted once; missing files and uploads still in progress or awaiting cleanup are marked separately.
 
-Deleting a blueprint removes its stored files. Replacing a file or saving removal of a VM/customization removes files that are no longer referenced. Interrupted uploads are removed immediately; startup and hourly cleanup also remove orphaned files after crashes. Blueprints used by a deployment remain locked under the existing rules.
+Deleting a blueprint removes its stored files. Replacing a file or saving removal of a VM/customization removes files that are no longer referenced. Interrupted uploads are removed immediately; startup and hourly cleanup also remove orphaned files after crashes, and staged files older than 24 hours. Blueprints used by a deployment remain locked under the existing rules.
 
 Validation: `node --test tests/blueprintFiles.test.js`. To include PostgreSQL integration tests, set `BLUEPRINT_FILES_TEST_DATABASE_URL` to a test database where the test runner may create and drop an isolated schema.
 

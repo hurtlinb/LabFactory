@@ -4586,7 +4586,7 @@ async function promptFileUpload(vmId, fileId = null) {
   const dialog = document.createElement('dialog');
   dialog.className = 'modal-dialog';
   dialog.setAttribute('aria-label', 'Upload file');
-  dialog.innerHTML = '<form class="modal-card"><h3>Upload File</h3><p class="file-limit">Loading upload limit...</p><label class="field"><span>File</span><input type="file" name="file"></label><p class="file-current"></p><label class="field"><span>Destination directory</span><input name="directory" type="text" required></label><p>The directory will be created if needed. An existing file with the same name will be replaced.</p><p>Uploading saves the current blueprint and attaches the file to this VM.</p><p class="file-error" role="status" aria-live="polite"></p><div class="inline-actions"><button class="btn btn-ghost" type="button" data-cancel>Cancel</button><button class="btn btn-primary" type="submit" disabled>Save and upload</button></div></form>';
+  dialog.innerHTML = '<form class="modal-card"><h3>Upload File</h3><p class="file-limit">Loading upload limit...</p><label class="field"><span>File</span><input type="file" name="file"></label><p class="file-current"></p><label class="field"><span>Destination directory</span><input name="directory" type="text" required></label><p>The directory will be created if needed. An existing file with the same name will be replaced.</p><p>The file is attached to this VM when you save the blueprint, like any other change.</p><p class="file-error" role="status" aria-live="polite"></p><div class="inline-actions"><button class="btn btn-ghost" type="button" data-cancel>Cancel</button><button class="btn btn-primary" type="submit" disabled>' + (current ? 'Apply' : 'Upload') + '</button></div></form>';
   const form = dialog.querySelector('form');
   const submit = form.querySelector('[type="submit"]');
   const status = dialog.querySelector('.file-error');
@@ -4611,23 +4611,17 @@ async function promptFileUpload(vmId, fileId = null) {
       if (windows ? !/^[a-z]:[\\/]/i.test(directory) : !directory.startsWith('/')) throw new Error('Enter an absolute destination directory');
       if (!file) {
         updateVm(vmId, next => setVmFileUploads(next, getVmFileUploads(next.config).map(item => item.id === fileId ? { ...item, directory } : item)));
-        await saveBlueprint();
         renderCanvas();
         dialog.close();
         return;
       }
-      status.textContent = 'Saving blueprint...';
-      await saveBlueprint();
-      if (!dialog.open) return;
-      const blueprintId = state.currentBlueprint.id;
-      const savedVmId = state.currentBlueprint.vms[vmIndex].id;
-      vmId = savedVmId;
+      // The file is staged on the server; the blueprint is not saved. The next "Save blueprint"
+      // attaches it, together with the other changes (or discards it with them).
       status.textContent = 'Uploading... 0%';
       const metadata = await new Promise((resolve, reject) => {
         request = new XMLHttpRequest();
         const query = new URLSearchParams({ name: file.name, directory });
-        if (fileId) query.set('replaceId', fileId);
-        request.open('PUT', '/api/blueprints/' + blueprintId + '/vms/' + savedVmId + '/file?' + query);
+        request.open('PUT', '/api/blueprint-files/staging?' + query);
         request.setRequestHeader('Content-Type', 'application/octet-stream');
         request.upload.onprogress = progress => {
           if (progress.lengthComputable) status.textContent = 'Uploading... ' + Math.round(progress.loaded / progress.total * 100) + '%';
@@ -4642,13 +4636,12 @@ async function promptFileUpload(vmId, fileId = null) {
         request.onabort = () => reject(new Error('Upload cancelled'));
         request.send(file);
       });
-      updateVm(savedVmId, next => {
+      updateVm(vmId, next => {
         const files = getVmFileUploads(next.config);
         setVmFileUploads(next, fileId ? files.map(item => item.id === fileId ? metadata : item) : [...files, metadata]);
       });
-      markBlueprintSaved();
       renderCanvas();
-      showMessage(globalStatus, 'Blueprint and uploaded file saved.', 'success');
+      showMessage(globalStatus, `${file.name} uploaded. Save the blueprint to attach it to the VM.`, 'success', 5000);
       dialog.close();
     } catch (error) {
       status.textContent = error.message;

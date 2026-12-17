@@ -50,7 +50,7 @@ function setup(t) {
     return { ok: true, json: async () => data };
   };
   w.setInterval = () => 1;
-  w.eval(source + '\nwindow.uxTest = { state, renderDashboard, refreshLifecycleLabs, bootstrap, loadBlueprint, isBlueprintDirty, saveBlueprint, showMessage, renderLifecycleLabs, renderDeploymentVmDetails, preserveDetailView, renderBlueprintList, setActiveView, readRoute, markBlueprintSaved, promptDeploymentConflict, openDeploymentDetails, renderModelList, renderClassrooms, setActiveView, loadConnectionStatuses };');
+  w.eval(source + '\nwindow.uxTest = { state, renderDashboard, refreshLifecycleLabs, bootstrap, loadBlueprint, isBlueprintDirty, saveBlueprint, showMessage, renderLifecycleLabs, renderDeploymentVmDetails, preserveDetailView, renderBlueprintList, setActiveView, readRoute, markBlueprintSaved, promptDeploymentConflict, openDeploymentDetails, renderModelList, renderClassrooms, setActiveView, loadConnectionStatuses, promptFileUpload };');
   return { w, api: w.uxTest, requests, document: w.document };
 }
 
@@ -141,6 +141,44 @@ test('periodic refresh keeps unchanged lab lists, their focus and a single click
   api.renderLifecycleLabs();
   assert.notEqual(document.querySelector('#lifecycleList .deployment-card'), labStop.closest('.deployment-card'));
   assert(document.querySelector('#lifecycleList [data-action="start"]'), 'a changed lab is rendered again');
+});
+
+test('file upload is staged without saving the blueprint, which becomes unsaved', async t => {
+  const { api, document, requests, w } = setup(t); await api.bootstrap();
+  const sent = [];
+  w.XMLHttpRequest = class {
+    upload = {};
+    open(method, url) { this.method = method; this.url = url; }
+    setRequestHeader() {}
+    send(body) {
+      sent.push({ method: this.method, url: this.url, body });
+      this.status = 200;
+      this.responseText = JSON.stringify({ id: 'f1a2b3c4-0000-4000-8000-000000000001', name: 'setup.sh', size: 8, directory: '/opt/lab' });
+      queueMicrotask(() => this.onload());
+    }
+    abort() {}
+  };
+  await api.setActiveView('blueprint');
+  await api.loadBlueprint('bp');
+  assert.equal(api.isBlueprintDirty(), false);
+  const vmId = api.state.currentBlueprint.vms[0].id;
+  await api.promptFileUpload(vmId);
+  const dialog = document.querySelector('dialog[aria-label="Upload file"]');
+  const form = dialog.querySelector('form');
+  assert.equal(form.querySelector('[type="submit"]').textContent, 'Upload');
+  assert.match(dialog.textContent, /attached to this VM when you save the blueprint/);
+  Object.defineProperty(form.elements.file, 'files', { value: [{ name: 'setup.sh', size: 8 }] });
+  form.elements.directory.value = '/opt/lab';
+  const before = requests.length;
+  form.dispatchEvent(new w.Event('submit', { cancelable: true }));
+  await tick(); await tick();
+  assert.deepEqual(sent.map(r => r.method + ' ' + r.url.split('?')[0]), ['PUT /api/blueprint-files/staging']);
+  assert.match(sent[0].url, /name=setup\.sh&directory=%2Fopt%2Flab/);
+  assert(!requests.slice(before).some(r => r.url.startsWith('/api/blueprints') && ['PUT', 'POST'].includes(r.method)), 'the blueprint is not saved');
+  assert.deepEqual([...api.state.currentBlueprint.vms[0].config.fileUploads.map(f => f.name)], ['setup.sh']);
+  assert.equal(api.isBlueprintDirty(), true, 'the upload is an unsaved change, like any other');
+  assert.match(document.getElementById('globalStatus').textContent, /Save the blueprint/);
+  assert.equal(document.querySelector('dialog[aria-label="Upload file"]'), null);
 });
 
 test('destructive lab action waits for confirmation and cancellation sends no request', async t => {
