@@ -3,7 +3,7 @@ import { transferDeploymentMetadata } from '../lib/deploymentOwner.js';
 import { importHistoricalDeploymentDurations } from '../lib/deploymentDurations.js';
 import { getVmSnapshot, startVmSnapshotAction, getVmSnapshotTask } from '../lib/vmSnapshots.js';
 import { getAnsibleTasks, activeAnsibleTasks, validateTaskBlock, collectionCatalog, parseTaskYaml } from '../lib/ansibleTasks.js';
-import { INSUFFICIENT_STORAGE_MESSAGE, isInsufficientStorageError, getBlueprintFileStorage, getFileUploads, validateFileUpload, persistFileUpload, receiveBlueprintFile, lockBlueprintFiles, cleanupBlueprintFiles, cleanupOrphanedBlueprintFiles, maxBlueprintFileBytes, blueprintFileDirectory } from '../lib/blueprintFiles.js';
+import { INSUFFICIENT_STORAGE_MESSAGE, isInsufficientStorageError, getBlueprintFileStorage, getFileUploads, validateFileUpload, persistFileUpload, stageBlueprintFile, stagingOwnerKey, removePromotedFiles, cleanupStagedBlueprintFiles, lockBlueprintFiles, cleanupBlueprintFiles, cleanupOrphanedBlueprintFiles, maxBlueprintFileBytes, blueprintFileDirectory } from '../lib/blueprintFiles.js';
 import express from 'express';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -1924,7 +1924,10 @@ const deriveDeploymentStatusFromResources = (
   return 'mixed';
 };
 
-const persistBlueprint = async (blueprintId, payload, teacherEmail) => {
+// stagingOwner: key of the user saving the blueprint (stagingOwnerKey()); the files that user
+// uploaded since the last save are attached to the blueprint here.
+const persistBlueprint = async (blueprintId, payload, teacherEmail, { stagingOwner = null } = {}) => {
+  const promoted = [];
   const client = await dbPool.connect();
   try {
     await client.query('BEGIN');
@@ -1962,7 +1965,7 @@ const persistBlueprint = async (blueprintId, payload, teacherEmail) => {
       const template = await client.query('SELECT os_type FROM vm_templates WHERE id = $1', [vm.templateId]);
       if (!template.rowCount) throw createErrorWithCode('Template not found', 'VALIDATION');
       const retained = [];
-      for (const file of files) retained.push(await persistFileUpload(client, blueprintId, file, template.rows[0].os_type));
+      for (const file of files) retained.push(await persistFileUpload(client, blueprintId, file, template.rows[0].os_type, { stagingOwner, promoted }));
       uploads.set(vm, retained);
     }
     await client.query('DELETE FROM lab_blueprint_vms WHERE blueprint_id = $1', [blueprintId]);
@@ -1989,6 +1992,8 @@ const persistBlueprint = async (blueprintId, payload, teacherEmail) => {
     client.release();
   }
 
+  // Committed: the staged copies are no longer needed (the blueprint holds its own link).
+  await removePromotedFiles(promoted).catch(error => console.error('Staged file cleanup failed; scheduled cleanup will retry', error));
   await cleanupBlueprintFiles(dbPool, blueprintId);
   return fetchBlueprintById(blueprintId);
 };
@@ -3654,7 +3659,10 @@ app.get('/api/blueprint-file-settings', auth.requireRole(auth.ROLE_GROUPS.LABS),
   res.json({ maxBytes: maxBlueprintFileBytes });
 });
 
-app.put('/api/blueprints/:id/vms/:vmId/file', auth.requireRole(auth.ROLE_GROUPS.LABS), wrapAsync(async (req, res) => {
+// File of a blueprint VM, uploaded before the blueprint is saved: it is staged for the current
+// user and attached to the blueprint by the next save (persistBlueprint). The blueprint itself
+// is not touched, so an upload never saves the other changes being edited.
+app.put('/api/blueprint-files/staging', auth.requireRole(auth.ROLE_GROUPS.LABS), wrapAsync(async (req, res) => {
   if (!req.is('application/octet-stream')) {
     res.status(415).json({ error: 'File upload requires application/octet-stream' });
     return;
@@ -3664,44 +3672,10 @@ app.put('/api/blueprints/:id/vms/:vmId/file', auth.requireRole(auth.ROLE_GROUPS.
     return;
   }
   const upload = { name: req.query.name, directory: req.query.directory };
-  validateFileUpload(upload, undefined, { newFile: true });
-  const client = await dbPool.connect();
-  try {
-    await client.query('BEGIN');
-    await lockBlueprintFiles(client, req.params.id);
-    const blueprint = await client.query('SELECT id, windows_admin_password, guest_password_mode FROM lab_blueprints WHERE id = $1 FOR UPDATE', [req.params.id]);
-    if (!blueprint.rowCount) throw createErrorWithCode('Blueprint not found', 'VALIDATION');
-    if (blueprint.rows[0].guest_password_mode !== 'per-workstation' && !String(blueprint.rows[0].windows_admin_password || '').trim()) throw createErrorWithCode('A lab guest password is required for file upload customization', 'VALIDATION');
-    const locked = await client.query('SELECT id FROM lab_deployments WHERE blueprint_id = $1 LIMIT 1', [req.params.id]);
-    if (locked.rowCount) {
-      await client.query('ROLLBACK');
-      res.status(409).json({ error: 'blueprint is locked because it is used by an existing deployment' });
-      return;
-    }
-    const vm = await client.query('SELECT v.id, v.config, t.os_type FROM lab_blueprint_vms v JOIN vm_templates t ON t.id = v.template_id WHERE v.blueprint_id = $1 AND v.id = $2', [req.params.id, req.params.vmId]);
-    if (!vm.rowCount) throw createErrorWithCode('Blueprint VM not found', 'VALIDATION');
-    validateFileUpload(upload, vm.rows[0].os_type, { newFile: true });
-    const files = getFileUploads(vm.rows[0].config);
-    const replaceId = req.query.replaceId;
-    if (replaceId !== undefined && (typeof replaceId !== 'string' || !files.some(file => file.id === replaceId))) {
-      throw createErrorWithCode('Uploaded file to replace was not found on this VM', 'VALIDATION');
-    }
-    const stored = await receiveBlueprintFile(req, req.params.id, {
-      expectedBytes: req.headers['content-length'] === undefined ? null : Number(req.headers['content-length'])
-    });
-    const metadata = { ...upload, ...stored };
-    const nextFiles = replaceId ? files.map(file => file.id === replaceId ? metadata : file) : [...files, metadata];
-    await client.query("UPDATE lab_blueprint_vms SET config = jsonb_set(config - 'fileUpload', '{fileUploads}', $3::jsonb), updated_at = NOW() WHERE blueprint_id = $1 AND id = $2", [req.params.id, req.params.vmId, JSON.stringify(nextFiles)]);
-    await client.query('UPDATE lab_blueprints SET updated_at = NOW() WHERE id = $1', [req.params.id]);
-    await client.query('COMMIT');
-    res.json(metadata);
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {
-    client.release();
-    await cleanupBlueprintFiles(dbPool, req.params.id).catch(error => console.error('Blueprint file cleanup failed; scheduled cleanup will retry', error));
-  }
+  const staged = await stageBlueprintFile(req, stagingOwnerKey(req.session?.user), upload, {
+    expectedBytes: req.headers['content-length'] === undefined ? null : Number(req.headers['content-length'])
+  });
+  res.json(staged);
 }));
 
 app.get(
@@ -3830,7 +3804,7 @@ app.post(
       return;
     }
     const teacherEmail = await upsertTeacher(req.session?.user);
-    const blueprint = await persistBlueprint(uuidv4(), parsed.data, teacherEmail);
+    const blueprint = await persistBlueprint(uuidv4(), parsed.data, teacherEmail, { stagingOwner: stagingOwnerKey(req.session?.user) });
     res.status(201).json(blueprint);
   })
 );
@@ -3862,7 +3836,7 @@ app.put(
       return;
     }
 
-    const blueprint = await persistBlueprint(req.params.id, parsed.data, existing.teacherEmail);
+    const blueprint = await persistBlueprint(req.params.id, parsed.data, existing.teacherEmail, { stagingOwner: stagingOwnerKey(req.session?.user) });
     res.json(blueprint);
   })
 );
@@ -4421,7 +4395,10 @@ process.on('SIGTERM', shutdown);
 (async () => {
   await ensureTerraformSettingsFile();
   await runMigrations();
-  const cleanFiles = () => cleanupOrphanedBlueprintFiles(dbPool).catch(error => console.error('Blueprint file cleanup failed', error));
+  const cleanFiles = () => Promise.all([
+    cleanupOrphanedBlueprintFiles(dbPool),
+    cleanupStagedBlueprintFiles()
+  ]).catch(error => console.error('Blueprint file cleanup failed', error));
   await cleanFiles();
   setInterval(cleanFiles, 60 * 60 * 1000).unref();
   await redisClient.connect();
